@@ -817,7 +817,7 @@ describe('API Integration', () => {
       const res = await request(app)
         .post(`/api/v1/notification-settings/${userId}`)
         .set('Authorization', `Bearer ${userToken}`)
-        .send({ genericWebhook: 'https://hooks.example.com/webhook/abc123' });
+        .send({ genericWebhook: 'https://93.184.216.34/webhook/abc123' });
       expect(res.statusCode).toBe(200);
     });
   });

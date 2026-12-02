@@ -66,6 +66,39 @@ describe('sla-tracker', () => {
     expect(sla.total).toBe(1); // 2回呼んでも1回分しかカウントしない
   });
 
+  describe('loadSLA shape guard (malformed but parseable JSON)', () => {
+    const malformedCases = [
+      ['null', 'null'],
+      ['array', '[]'],
+      ['missing history', JSON.stringify({ total: 3, up: 2, down: 1 })],
+      ['history as string', JSON.stringify({ total: 3, up: 2, down: 1, history: 'x' })],
+      ['string counters', JSON.stringify({ total: '5', up: '4', down: '1', history: [] })],
+    ];
+
+    for (const [label, contents] of malformedCases) {
+      it(`getSLAStats does not throw and updateSLA writes back correct types for ${label}`, async () => {
+        fs.writeFileSync(SLA_PATH, contents);
+        expect(() => tracker.getSLAStats()).not.toThrow();
+        const stats = tracker.getSLAStats();
+        expect(typeof stats.total).toBe('number');
+        expect(typeof stats.up).toBe('number');
+        expect(typeof stats.down).toBe('number');
+
+        fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true });
+        await tracker.updateSLA();
+        const sla = readSLA();
+        expect(typeof sla.total).toBe('number');
+        expect(typeof sla.up).toBe('number');
+        expect(typeof sla.down).toBe('number');
+        expect(sla.total).toBe(stats.total + 1);
+        expect(sla.up).toBe(stats.up + 1);
+        expect(Array.isArray(sla.history)).toBe(true);
+        expect(sla.history).toHaveLength(1);
+        expect(sla.history[0].alive).toBe(true);
+      });
+    }
+  });
+
   it('startSLATracker installs no interval under NODE_ENV=test', () => {
     const spy = jest.spyOn(global, 'setInterval');
     tracker.startSLATracker();

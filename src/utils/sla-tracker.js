@@ -14,12 +14,31 @@ const HEALTH_TIMEOUT_MS = 5_000; // /health 応答待ちの上限
 let _timer = null;
 let _running = false; // updateSLA の重複実行防止（load→save の RMW 競合回避）
 
+function defaultSLA() {
+  return { total: 0, up: 0, down: 0, history: [] };
+}
+
+function normalizeCounter(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return value < 0 ? 0 : value;
+}
+
+function normalizeSLA(parsed) {
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return defaultSLA();
+  return {
+    total: normalizeCounter(parsed.total),
+    up: normalizeCounter(parsed.up),
+    down: normalizeCounter(parsed.down),
+    history: Array.isArray(parsed.history) ? parsed.history : [],
+  };
+}
+
 function loadSLA() {
-  if (!fs.existsSync(SLA_PATH)) return { total: 0, up: 0, down: 0, history: [] };
+  if (!fs.existsSync(SLA_PATH)) return defaultSLA();
   try {
-    return JSON.parse(fs.readFileSync(SLA_PATH, 'utf-8'));
+    return normalizeSLA(JSON.parse(fs.readFileSync(SLA_PATH, 'utf-8')));
   } catch (_) {
-    return { total: 0, up: 0, down: 0, history: [] };
+    return defaultSLA();
   }
 }
 function saveSLA(sla) {

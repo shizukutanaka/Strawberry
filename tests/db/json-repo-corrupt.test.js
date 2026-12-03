@@ -36,3 +36,31 @@ describe('createJsonRepository: corrupt file fail-closed', () => {
     expect(repo.getAll()).toEqual([]);
   });
 });
+
+describe('createJsonRepository: malformed array elements fail closed', () => {
+  afterEach(() => {
+    try { fs.unlinkSync(FULL); } catch (_) {}
+  });
+
+  it.each([
+    ['null', '[{"id":"ok"},null]'],
+    ['a string', '[{"id":"ok"},"unexpected"]'],
+    ['a number', '[{"id":"ok"},42]'],
+    ['an array', '[{"id":"ok"},["unexpected"]]'],
+  ])('throws and preserves the file when an element is %s', (_label, contents) => {
+    fs.writeFileSync(FULL, contents, 'utf-8');
+    const repo = createJsonRepository(FILE);
+    expect(() => repo.getAll()).toThrow(/corrupt/i);
+    expect(fs.readFileSync(FULL, 'utf-8')).toBe(contents);
+  });
+
+  it('reads files whose elements are all objects as before', () => {
+    const rows = [
+      { id: 'one', nested: { values: [1, 2] } },
+      { id: 'two', active: true },
+    ];
+    fs.writeFileSync(FULL, JSON.stringify(rows), 'utf-8');
+    const repo = createJsonRepository(FILE);
+    expect(repo.getAll()).toEqual(rows);
+  });
+});

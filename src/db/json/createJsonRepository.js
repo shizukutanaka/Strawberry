@@ -103,6 +103,11 @@ function createJsonRepository(fileName, { finders = {}, onAccess } = {}) {
       if (!Array.isArray(parsed)) {
         throw new Error('parsed JSON is not an array');
       }
+      for (const [index, row] of parsed.entries()) {
+        if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+          throw new Error(`array element at index ${index} is not a plain object`);
+        }
+      }
       return parsed;
     } catch (e) {
       // 旧実装はパース失敗時にサイレントで [] を返していた。これは致命的:

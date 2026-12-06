@@ -109,3 +109,45 @@ describe('GET /api/anomalies', () => {
     }
   });
 });
+
+describe('GET /api/sla counter normalization regressions', () => {
+  test.each([
+    [
+      'array-shaped sla.json',
+      [],
+      { uptimeRate: 1, up: 0, down: 0, total: 0 },
+    ],
+    [
+      'string counters',
+      { up: '9', down: '1', total: '10' },
+      { uptimeRate: 1, up: 0, down: 0, total: 0 },
+    ],
+    [
+      'non-numeric counters',
+      { up: 'NaN', down: null, total: 'Infinity' },
+      { uptimeRate: 1, up: 0, down: 0, total: 0 },
+    ],
+    [
+      'negative counters',
+      { up: -5, down: 2, total: 7 },
+      { uptimeRate: 0, up: 0, down: 2, total: 7 },
+    ],
+  ])('returns numeric uptime fields for %s', async (_name, fixture, expected) => {
+    const existed = fs.existsSync(SLA_PATH);
+    let backup = null;
+    if (existed) backup = fs.readFileSync(SLA_PATH, 'utf-8');
+    fs.writeFileSync(SLA_PATH, JSON.stringify(fixture));
+    try {
+      const res = await request(app).get('/api/sla').set('Authorization', `Bearer ${token}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual(expected);
+      for (const key of ['uptimeRate', 'up', 'down', 'total']) {
+        expect(typeof res.body[key]).toBe('number');
+        expect(Number.isFinite(res.body[key])).toBe(true);
+      }
+    } finally {
+      if (backup !== null) fs.writeFileSync(SLA_PATH, backup);
+      else if (fs.existsSync(SLA_PATH)) fs.unlinkSync(SLA_PATH);
+    }
+  });
+});

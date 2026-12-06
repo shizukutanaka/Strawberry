@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { authenticateJWT, checkRole } = require('./middleware/security');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { normalizeSLA } = require('../utils/sla-tracker');
 
 const SLA_PATH = path.join(resolveDataDir(), 'sla.json');
 const ANOMALY_HISTORY_PATH = path.join(__dirname, '../../logs/anomaly-history.json');
@@ -39,8 +40,7 @@ function loadJsonCached(file) {
 
 // SLA統計取得API（認証必須 — 内部稼働状況のため）
 router.get('/sla', authenticateJWT, (req, res) => {
-  const sla = loadJsonCached(SLA_PATH);
-  if (!sla || typeof sla !== 'object') return res.json({ uptimeRate: 1, up: 0, down: 0, total: 0 });
+  const sla = normalizeSLA(loadJsonCached(SLA_PATH));
   const rate = sla.total ? (sla.up / sla.total) : 1;
   res.json({ uptimeRate: rate, up: sla.up, down: sla.down, total: sla.total });
 });

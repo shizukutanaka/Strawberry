@@ -115,4 +115,4 @@ function stopSLATracker() {
   }
 }
 
-module.exports = { startSLATracker, stopSLATracker, getSLAStats, updateSLA };
+module.exports = { startSLATracker, stopSLATracker, getSLAStats, updateSLA, normalizeSLA };

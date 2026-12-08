@@ -40,7 +40,11 @@ function loadApiKeys() {
   // 記録できないので毎回 stat になる — 不在時のコストは stat 1回のみで可）
   if (stamp === null) return [];
   try {
-    _keysCache = JSON.parse(fs.readFileSync(SANDBOX_KEY_PATH, 'utf-8'));
+    const raw = JSON.parse(fs.readFileSync(SANDBOX_KEY_PATH, 'utf-8'));
+    if (!Array.isArray(raw)) {
+      throw new Error('sandbox-apikeys.json root must be a JSON array');
+    }
+    _keysCache = raw.filter(k => k !== null && typeof k === 'object' && !Array.isArray(k));
     _keysStamp = stamp;
   } catch (_) {
     return _keysCache || []; // 破損時は既キャッシュ維持（初回のみ空）
@@ -84,4 +88,4 @@ router.post('/sandbox/apikey/verify', authenticateJWT, checkRole(['admin']), asy
   res.json({ valid });
 }));
 
-module.exports = { router, generateApiKey, isValidApiKey };
+module.exports = { router, generateApiKey, addApiKey, isValidApiKey };

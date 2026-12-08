@@ -43,6 +43,28 @@ describe('token-denylist', () => {
     expect(isRevoked('kept-jti')).toBe(true);
   });
 
+  it('keeps enforcing cached revocations when the file becomes a JSON string', () => {
+    revoke('string-root-jti', Date.now() + 60_000);
+    expect(isRevoked('string-root-jti')).toBe(true);
+    fs.writeFileSync(DENYLIST, '"oops"');
+    expect(isRevoked('string-root-jti')).toBe(true);
+  });
+
+  it('keeps enforcing cached revocations when the file becomes a JSON number', () => {
+    revoke('number-root-jti', Date.now() + 60_000);
+    expect(isRevoked('number-root-jti')).toBe(true);
+    fs.writeFileSync(DENYLIST, '12345');
+    expect(isRevoked('number-root-jti')).toBe(true);
+  });
+
+  it('rejects array-shaped JSON without fabricating index-key revocations', () => {
+    revoke('array-root-jti', Date.now() + 60_000);
+    expect(isRevoked('array-root-jti')).toBe(true);
+    fs.writeFileSync(DENYLIST, '[9999999999999]');
+    expect(isRevoked('array-root-jti')).toBe(true);
+    expect(isRevoked('0')).toBe(false);
+  });
+
   it('does not reload while the file is unchanged', () => {
     revoke('cached-jti', Date.now() + 60_000); // load + persist → ファイル更新
     isRevoked('cached-jti'); // persist による変更を拾う再読込（指紋が確定する）

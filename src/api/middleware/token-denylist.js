@@ -40,6 +40,9 @@ function load() {
   try {
     if (stamp !== null) {
       const raw = JSON.parse(fs.readFileSync(DENYLIST_PATH, 'utf-8'));
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('revoked-tokens.json root must be a JSON object');
+      }
       for (const [jti, expiryMs] of Object.entries(raw)) {
         if (typeof expiryMs === 'number') fresh.set(jti, expiryMs);
       }

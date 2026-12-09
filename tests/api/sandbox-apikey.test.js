@@ -9,7 +9,7 @@ const { atomicWriteJSON } = require('../../src/db/json/atomicWrite');
 const { resolveDataDir } = require('../../src/db/json/data-dir');
 
 const KEY_PATH = path.join(resolveDataDir(), 'sandbox-apikeys.json');
-const { generateApiKey, isValidApiKey } = require('../../src/api/sandbox-apikey');
+const { generateApiKey, addApiKey, isValidApiKey } = require('../../src/api/sandbox-apikey');
 
 describe('sandbox-apikey', () => {
   let saved;
@@ -54,5 +54,31 @@ describe('sandbox-apikey', () => {
     expect(isValidApiKey('x')).toBe(false);
     fs.unlinkSync(KEY_PATH);
     expect(isValidApiKey('x')).toBe(false);
+  });
+
+  it.each([
+    ['object', '{}'],
+    ['string', '"oops"'],
+    ['number', '12345'],
+    ['null', 'null'],
+  ])('非配列ルート (%s) でも検証・発行が落ちない', (_label, contents) => {
+    fs.writeFileSync(KEY_PATH, contents);
+    expect(isValidApiKey('x')).toBe(false);
+    const issued = addApiKey('u-shape');
+    expect(isValidApiKey(issued)).toBe(true);
+  });
+
+  it('null/非オブジェクト要素を無視し、有効なキーで検証・発行を続行できる', () => {
+    const valid = generateApiKey();
+    atomicWriteJSON(KEY_PATH, [
+      null,
+      { userId: 'u1', key: valid, created: new Date().toISOString() },
+      ['unexpected'],
+      'unexpected',
+      42,
+    ]);
+    expect(isValidApiKey(valid)).toBe(true);
+    const issued = addApiKey('u2');
+    expect(isValidApiKey(issued)).toBe(true);
   });
 });

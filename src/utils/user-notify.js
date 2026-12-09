@@ -28,7 +28,10 @@ function loadAllSettings() {
   }
   if (_settingsStamp !== stamp) {
     try {
-      _settingsCache = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'));
+      const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'));
+      _settingsCache = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed
+        : {};
     } catch (_) {
       _settingsCache = {};
     }

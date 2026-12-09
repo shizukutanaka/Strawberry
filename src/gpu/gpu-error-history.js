@@ -58,6 +58,34 @@ function loadHistory() {
   }
 }
 
+// eviction の「古さ」は Object.keys の列挙順ではなく、各鍵の最古エントリ時刻
+// （最初に記録された時刻）で判定する。整数様キー（"3" のような文字列）は
+// JS のプロパティ列挙で数値順に先行するため列挙順は挿入順と一致せず、
+// 列挙順依存だと最近書き込まれた整数様キーを「最古」と誤認して消してしまう
+// （保存ファイル自体も整数様キーを先頭へ並べ替えるため、挿入順は復元不能）。
+// エントリ時刻が読めない鍵（空配列・破損由来で正規化された鍵）は証跡が無い
+// ものとして先に除き、同点は列挙順で安定させる（従来の文字列キーの挙動と一致）。
+function orderKeysOldestFirst(history, keys) {
+  const birthOf = (key) => {
+    let min = null;
+    for (const e of history[key]) {
+      const t = e && typeof e.time === 'string' ? Date.parse(e.time) : NaN;
+      if (Number.isFinite(t) && (min === null || t < min)) min = t;
+    }
+    return min;
+  };
+  return keys
+    .map((key, index) => ({ key, index, birth: birthOf(key) }))
+    .sort((a, b) => {
+      if (a.birth === null && b.birth === null) return a.index - b.index;
+      if (a.birth === null) return -1;
+      if (b.birth === null) return 1;
+      if (a.birth !== b.birth) return a.birth - b.birth;
+      return a.index - b.index;
+    })
+    .map((d) => d.key);
+}
+
 function saveHistory(history) {
   try {
     atomicWriteJSON(HISTORY_PATH, history);
@@ -77,7 +105,8 @@ async function recordGpuError(gpuId, error, context = {}) {
       // 新規鍵の場合は追加する1件分の枠を空ける。既に上限超過している履歴は、
       // 既存鍵への書き込みだけでも上限まで戻す（従来は新規鍵の書き込みでしか
       // 戻らず、超過状態のファイルがそのまま残り続けていた）。
-      // 除去は最古の挿入キーから。記録対象の鍵自体は除去対象から外す
+      // 除去は最古の鍵（最古エントリ時刻順、orderKeysOldestFirst 参照）から。
+      // 記録対象の鍵自体は除去対象から外す
       // （今まさに書く履歴を eviction で消さないため）。
       const keys = Object.keys(history);
       const inputGpuCount = keys.length;
@@ -85,13 +114,15 @@ async function recordGpuError(gpuId, error, context = {}) {
       let remainingGpuCount = inputGpuCount;
       let evictedGpuCount = 0;
       let evictedEntryCount = 0;
-      for (const candidate of keys) {
-        if (remainingGpuCount <= limit) break;
-        if (candidate === gpuId) continue;
-        evictedEntryCount += history[candidate].length;
-        delete history[candidate];
-        evictedGpuCount++;
-        remainingGpuCount--;
+      if (inputGpuCount > limit) {
+        for (const candidate of orderKeysOldestFirst(history, keys)) {
+          if (remainingGpuCount <= limit) break;
+          if (candidate === gpuId) continue;
+          evictedEntryCount += history[candidate].length;
+          delete history[candidate];
+          evictedGpuCount++;
+          remainingGpuCount--;
+        }
       }
       if (isNewGpu) history[gpuId] = [];
       if (evictedGpuCount > 0) {

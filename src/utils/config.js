@@ -116,7 +116,15 @@ function loadFromEnv() {
   if (p2pPort !== undefined) config.p2p.port = p2pPort;
   if (process.env.P2P_BOOTSTRAP_NODES) {
     try {
-      config.p2p.bootstrapNodes = JSON.parse(process.env.P2P_BOOTSTRAP_NODES);
+      const parsed = JSON.parse(process.env.P2P_BOOTSTRAP_NODES);
+      // JSON として正しくても形が違う値（数値・文字列・混在配列）は
+      // bootstrapNodes の契約（文字列の配列）に合わないため受理しない。
+      // parse 成功だけを見ると壊れた形が黙って既定値を置き換えてしまう。
+      if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+        config.p2p.bootstrapNodes = parsed;
+      } else {
+        logger.warn('Invalid P2P_BOOTSTRAP_NODES format, using defaults');
+      }
     } catch (e) {
       logger.warn('Invalid P2P_BOOTSTRAP_NODES format, using defaults');
     }
@@ -222,6 +230,83 @@ function validateConfigShape(merged, defaults = defaultConfig, prefix = '') {
   return problems;
 }
 
+// config.json 由来の値の実値検証。validateConfigShape は「警告のみ」で、
+// 型違反・範囲外の値がそのまま実設定へ流れていた（実測）:
+//   - {"security": {"bcryptRounds": 5}}: env 経路では下限 10 で弾くのに
+//     ファイル経路では無言で受理され、パスワードハッシュが弱体化する
+//   - bcryptRounds 100 や "10"（文字列）: 起動時に bcrypt.hashSync が
+//     例外を投げ、サーバー全体が不可解なエラーで落ちる
+//   - {"server": {"port": "abc"}}: listen が IPC パイプパスとして解釈し、
+//     TCP ポートで待ち受けない（黙って別物に化ける）
+//   - {"gpu": {"scanIntervalMs": -1000}}: setInterval が 1ms に丸められ暴走
+//   - {"server": {"rateLimitWindowMs": 0}}: レート制限の窓が潰れて守りが開く
+// env 経路の safeInt と同じ流儀（警告＋検証済みの値へフォールバック）で、
+// 既知キーの形・範囲違反を env/既定値へ戻す。範囲は env 経路の safeInt と
+// 同じ値を正とし、env に対応のない数値キーは構造的な下限（正であること）
+// のみ課す。未知キーは将来互換のため validateConfigShape の警告に委ね、
+// ここでは触らない。
+const NUMERIC_RULES = {
+  'server.port': { min: 1, max: 65535, integer: true },
+  'server.rateLimitMax': { min: 1, integer: true },
+  'server.rateLimitWindowMs': { min: 1 },
+  'p2p.port': { min: 1, max: 65535, integer: true },
+  'p2p.announceInterval': { min: 1 },
+  'p2p.peerDiscoveryInterval': { min: 1 },
+  'gpu.minMemoryGB': { min: 1, max: 10000, integer: true },
+  'gpu.scanIntervalMs': { min: 1000, max: 86400000 },
+  'gpu.priceUpdateIntervalMs': { min: 1 },
+  'security.bcryptRounds': { min: 10, max: 31, integer: true },
+  'logging.maxFileSize': { min: 1, integer: true },
+  'logging.maxFiles': { min: 1, integer: true },
+};
+
+function sanitizeConfig(merged, fallback, defaults = defaultConfig, prefix = '') {
+  const out = { ...merged };
+  for (const key of Object.keys(defaults)) {
+    if (!(key in out)) continue;
+    const keyPath = prefix ? `${prefix}.${key}` : key;
+    const def = defaults[key];
+    const val = out[key];
+    const fb = fallback ? fallback[key] : undefined;
+    if (_isPlainObject(def)) {
+      if (_isPlainObject(val)) {
+        out[key] = sanitizeConfig(val, fb, def, keyPath);
+      } else {
+        logger.warn(`[config] config "${keyPath}" should be an object; using default`);
+        out[key] = fb;
+      }
+      continue;
+    }
+    if (Array.isArray(def)) {
+      // 既定が配列なのは p2p.bootstrapNodes（文字列の配列）のみ
+      if (!Array.isArray(val) || val.some((v) => typeof v !== 'string')) {
+        logger.warn(`[config] config "${keyPath}" should be an array of strings; using default`);
+        out[key] = fb;
+      }
+      continue;
+    }
+    if (typeof val !== typeof def) {
+      // 値は出さない（秘密値のログ漏れ防止は validateConfigShape と同じ）
+      logger.warn(`[config] config "${keyPath}" should be ${typeof def}, got ${Array.isArray(val) ? 'array' : typeof val}; using default`);
+      out[key] = fb;
+      continue;
+    }
+    if (typeof def === 'number') {
+      const rule = NUMERIC_RULES[keyPath] || {};
+      const bad = !Number.isFinite(val)
+        || (rule.integer && !Number.isInteger(val))
+        || (rule.min !== undefined && val < rule.min)
+        || (rule.max !== undefined && val > rule.max);
+      if (bad) {
+        // 数値リーフに秘密は入らないため safeInt と同じく値を出してよい
+        logger.warn(`[config] Invalid "${keyPath}"=${val} in config.json; using default`);
+        out[key] = fb;
+      }
+    }
+  }
+  return out;
+}
+
 // 最終的な設定を取得
 function getConfig() {
   // 環境変数から設定をロード
@@ -241,6 +326,8 @@ function getConfig() {
     for (const p of validateConfigShape(fileConfig)) {
       logger.warn(`[config] ${p} — check config.json`);
     }
+    // 形・範囲が合わない既知キーは警告だけで流さず、検証済みの値へ戻す
+    return sanitizeConfig(merged, envConfig);
   }
   return merged;
 }
@@ -252,3 +339,4 @@ module.exports = { config, requireSecret };
 // テスト用に内部マージ関数を公開
 module.exports._deepMergeConfig = deepMergeConfig;
 module.exports._validateConfigShape = validateConfigShape;
+module.exports._sanitizeConfig = sanitizeConfig;

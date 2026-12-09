@@ -91,4 +91,28 @@ describe('GPU障害履歴', () => {
       expect(getGpuErrorHistory('probe-gpu')).toHaveLength(1);
     });
   }
+
+  for (const [label, value] of [
+    ['object', { legacy: true }],
+    ['string', 'corrupt'],
+    ['number', 42],
+    ['boolean', true]
+  ]) {
+    it(`normalizes non-array GPU history value ${label} on read and write`, async () => {
+      fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+      fs.writeFileSync(HISTORY_PATH, JSON.stringify({
+        probe: value,
+        healthy: [{ time: 't', error: 'kept', stack: null, context: {} }]
+      }));
+
+      expect(Array.isArray(getGpuErrorHistory('probe'))).toBe(true);
+      await recordGpuError('probe', 'value-shape');
+
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(raw.probe).toHaveLength(1);
+      expect(raw.probe[0].error).toBe('value-shape');
+      expect(raw.healthy).toHaveLength(1);
+      expect(raw.healthy[0].error).toBe('kept');
+    });
+  }
 });

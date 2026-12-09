@@ -110,6 +110,19 @@ describe('loadAllSettings', () => {
     fs.utimesSync(settingsPath, future, future);
     expect(loadAllSettings()).toEqual({});
   });
+
+  for (const root of [null, [], 'x', 42, true]) {
+    it(`normalizes non-object root ${JSON.stringify(root)} to {}`, () => {
+      writeSettings(root);
+      expect(loadAllSettings()).toEqual({});
+    });
+  }
+
+  it('does not throw through notifyUser when the settings root is null', () => {
+    writeSettings(null);
+    expect(() => notifyUser('u1', 'order_created', 'm')).not.toThrow();
+    expect(notifyUser('u1', 'order_created', 'm')).toBe(0);
+  });
 });
 
 // notifyUser 本体の契約（設定なしの no-op・stat ゲートによる再パース抑制）を固定。

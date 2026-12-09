@@ -13,6 +13,9 @@ const HISTORY_LOCK = 'gpu-error-history';
 // 履歴ファイルの鍵数上限。gpuId は検出 GPU の uuid だが呼び出し側が任意文字列を
 // 渡せるため、無制限だとファイルが永久増殖する。上限超過時は最も古い鍵から除く。
 const MAX_GPU_KEYS = 1000;
+// GPU ごとの履歴件数上限。書き込み時だけでなく読み込み時にも適用し、
+// 過去の破損・手動編集で上限超過となった配列が読み出しや再保存で残り続けるのを防ぐ。
+const MAX_ENTRIES_PER_GPU = 100;
 
 function loadHistory() {
   if (!fs.existsSync(HISTORY_PATH)) return {};
@@ -20,7 +23,12 @@ function loadHistory() {
     const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     for (const gpuId of Object.keys(parsed)) {
-      if (!Array.isArray(parsed[gpuId])) parsed[gpuId] = [];
+      if (!Array.isArray(parsed[gpuId])) {
+        parsed[gpuId] = [];
+      } else if (parsed[gpuId].length > MAX_ENTRIES_PER_GPU) {
+        // 書き込み時ローテーションと同じく末尾（新しい方）を残し、古い方から落とす。
+        parsed[gpuId] = parsed[gpuId].slice(-MAX_ENTRIES_PER_GPU);
+      }
     }
     return parsed;
   } catch (e) {
@@ -66,7 +74,9 @@ async function recordGpuError(gpuId, error, context = {}) {
     };
     history[gpuId].push(e);
     // 最大100件に制限
-    if (history[gpuId].length > 100) history[gpuId] = history[gpuId].slice(-100);
+    if (history[gpuId].length > MAX_ENTRIES_PER_GPU) {
+      history[gpuId] = history[gpuId].slice(-MAX_ENTRIES_PER_GPU);
+    }
     saveHistory(history);
     return e;
   });

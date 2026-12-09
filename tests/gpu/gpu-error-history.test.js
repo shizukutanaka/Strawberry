@@ -27,6 +27,26 @@ describe('GPU障害履歴', () => {
     expect(hist[99].error).toBe('err109');
   });
 
+  it('読み込み時もGPU別履歴を新しい100件へ制限し、無関係な書き込みで再保存する', async () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const oversized = Array.from({ length: 150 }, (_, i) => ({
+      time: `t${i}`, error: `old-${i}`, stack: null, context: {}
+    }));
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify({ oversized, other: [] }));
+
+    const read = getGpuErrorHistory('oversized');
+    expect(read).toHaveLength(100);
+    expect(read[0].error).toBe('old-50');
+    expect(read[99].error).toBe('old-149');
+
+    await recordGpuError('other', 'unrelated-write');
+    const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+    expect(raw.oversized).toHaveLength(100);
+    expect(raw.oversized[0].error).toBe('old-50');
+    expect(raw.oversized[99].error).toBe('old-149');
+    expect(raw.other).toHaveLength(1);
+  });
+
   it('並行 recordGpuError がエントリを失わない（lost-update 回帰）', async () => {
     // health/liveness 両モニタが同時発火し得る。ロック無しだと read-modify-write で
     // 後勝ちとなり一方のエントリが消える。

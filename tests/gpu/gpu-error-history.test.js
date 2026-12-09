@@ -131,31 +131,80 @@ describe('GPU障害履歴', () => {
     for (const f of quarantined) fs.unlinkSync(path.join(path.dirname(HISTORY_PATH), f));
   });
 
-  it('未知 gpuId が MAX_GPU_KEYS(1000) 超の新規鍵を作る場合は最古鍵を除く', async () => {
+  it('未知 gpuId が MAX_GPU_KEYS(1000) 超の新規鍵を作る場合は最古鍵を除き件数を警告する', async () => {
     fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
     const seed = {};
-    for (let i = 0; i < 1000; i++) seed[`old-${i}`] = [{ time: 't', error: 'e', stack: null, context: {} }];
+    for (let i = 0; i < 1000; i++) {
+      seed[`old-${i}`] = [{
+        time: 't',
+        error: `secret-body-${i}`,
+        stack: `secret-stack-${i}`,
+        context: { secret: `secret-context-${i}` }
+      }];
+    }
     fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
-    await recordGpuError('brand-new-gpu', 'overflow');
-    const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
-    expect(Object.keys(raw)).toHaveLength(1000);
-    expect(raw['old-0']).toBeUndefined();   // 最古の挿入キーが除かれた
-    expect(raw['old-1']).toBeDefined();
-    expect(raw['brand-new-gpu']).toHaveLength(1);
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('brand-new-gpu', 'overflow');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      expect(raw['old-0']).toBeUndefined();   // 最古の挿入キーが除かれた
+      expect(raw['old-1']).toBeDefined();
+      expect(raw['brand-new-gpu']).toHaveLength(1);
+
+      const message = '[GPUエラー履歴] GPU key eviction removed old keys: inputGpuCount=1000 evictedGpuCount=1 evictedEntryCount=1 resultingGpuCount=1000 maxGpuKeys=1000';
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(message, {
+        eviction: {
+          inputGpuCount: 1000,
+          evictedGpuCount: 1,
+          evictedEntryCount: 1,
+          resultingGpuCount: 1000,
+          maxGpuKeys: 1000
+        }
+      });
+      expect(message).not.toContain('old-0');
+      expect(message).not.toContain('secret-body');
+      expect(message).not.toContain('secret-stack');
+      expect(message).not.toContain('secret-context');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
-  it('既存履歴が既に上限超過している場合は上限まで戻す（1件だけでは回復しない）', async () => {
+  it('既存履歴が既に上限超過している場合は上限まで戻し、複数鍵の eviction を1回の警告へ集約する', async () => {
     fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
     const seed = {};
     for (let i = 0; i < 1200; i++) seed[`old-${i}`] = [{ time: 't', error: 'e', stack: null, context: {} }];
     fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
-    await recordGpuError('brand-new-gpu', 'overflow');
-    const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
-    expect(Object.keys(raw)).toHaveLength(1000);
-    expect(raw['brand-new-gpu']).toHaveLength(1);
-    // 最古の201キーが除かれ、残りは上限内
-    expect(raw['old-200']).toBeUndefined();
-    expect(raw['old-201']).toBeDefined();
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('brand-new-gpu', 'overflow');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      expect(raw['brand-new-gpu']).toHaveLength(1);
+      // 最古の201キーが除かれ、残りは上限内
+      expect(raw['old-200']).toBeUndefined();
+      expect(raw['old-201']).toBeDefined();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[GPUエラー履歴] GPU key eviction removed old keys: inputGpuCount=1200 evictedGpuCount=201 evictedEntryCount=201 resultingGpuCount=1000 maxGpuKeys=1000',
+        {
+          eviction: {
+            inputGpuCount: 1200,
+            evictedGpuCount: 201,
+            evictedEntryCount: 201,
+            resultingGpuCount: 1000,
+            maxGpuKeys: 1000
+          }
+        }
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   for (const root of [null, [], 'x', 42, true]) {

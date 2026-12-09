@@ -75,10 +75,29 @@ async function recordGpuError(gpuId, error, context = {}) {
       // 鍵数上限: 未知の新規 gpuId で上限超過なら最古の挿入キーから除く。
       // 既存履歴が既に上限超過している場合は上限まで戻す（1件だけでは回復しない）。
       const keys = Object.keys(history);
+      const inputGpuCount = keys.length;
+      let evictedGpuCount = 0;
+      let evictedEntryCount = 0;
       while (keys.length >= MAX_GPU_KEYS) {
-        delete history[keys.shift()];
+        const evictedGpuId = keys.shift();
+        evictedEntryCount += history[evictedGpuId].length;
+        delete history[evictedGpuId];
+        evictedGpuCount++;
       }
       history[gpuId] = [];
+      if (evictedGpuCount > 0) {
+        const eviction = {
+          inputGpuCount,
+          evictedGpuCount,
+          evictedEntryCount,
+          resultingGpuCount: Object.keys(history).length,
+          maxGpuKeys: MAX_GPU_KEYS
+        };
+        logger.warn(
+          `[GPUエラー履歴] GPU key eviction removed old keys: inputGpuCount=${inputGpuCount} evictedGpuCount=${evictedGpuCount} evictedEntryCount=${evictedEntryCount} resultingGpuCount=${eviction.resultingGpuCount} maxGpuKeys=${MAX_GPU_KEYS}`,
+          { eviction }
+        );
+      }
     }
     const e = {
       time: new Date().toISOString(),

@@ -71,20 +71,29 @@ async function recordGpuError(gpuId, error, context = {}) {
   // （ネットワーク待ちで他 GPU の記録をブロックしない）。
   const entry = await withLock(HISTORY_LOCK, async () => {
     const history = loadHistory();
-    if (!history[gpuId]) {
-      // 鍵数上限: 未知の新規 gpuId で上限超過なら最古の挿入キーから除く。
-      // 既存履歴が既に上限超過している場合は上限まで戻す（1件だけでは回復しない）。
+    const isNewGpu = !history[gpuId];
+    {
+      // 鍵数上限の正規化: 新規・既存を問わず、保存前に鍵数を上限へ戻す。
+      // 新規鍵の場合は追加する1件分の枠を空ける。既に上限超過している履歴は、
+      // 既存鍵への書き込みだけでも上限まで戻す（従来は新規鍵の書き込みでしか
+      // 戻らず、超過状態のファイルがそのまま残り続けていた）。
+      // 除去は最古の挿入キーから。記録対象の鍵自体は除去対象から外す
+      // （今まさに書く履歴を eviction で消さないため）。
       const keys = Object.keys(history);
       const inputGpuCount = keys.length;
+      const limit = isNewGpu ? MAX_GPU_KEYS - 1 : MAX_GPU_KEYS;
+      let remainingGpuCount = inputGpuCount;
       let evictedGpuCount = 0;
       let evictedEntryCount = 0;
-      while (keys.length >= MAX_GPU_KEYS) {
-        const evictedGpuId = keys.shift();
-        evictedEntryCount += history[evictedGpuId].length;
-        delete history[evictedGpuId];
+      for (const candidate of keys) {
+        if (remainingGpuCount <= limit) break;
+        if (candidate === gpuId) continue;
+        evictedEntryCount += history[candidate].length;
+        delete history[candidate];
         evictedGpuCount++;
+        remainingGpuCount--;
       }
-      history[gpuId] = [];
+      if (isNewGpu) history[gpuId] = [];
       if (evictedGpuCount > 0) {
         const eviction = {
           inputGpuCount,

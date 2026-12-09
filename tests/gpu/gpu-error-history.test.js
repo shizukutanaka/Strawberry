@@ -207,6 +207,82 @@ describe('GPU障害履歴', () => {
     }
   });
 
+  it('既に上限超過している履歴は既存鍵への書き込みでも上限まで戻る', async () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const seed = {};
+    for (let i = 0; i < 1200; i++) seed[`old-${i}`] = [{ time: 't', error: 'e', stack: null, context: {} }];
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('old-500', 'existing-key-write');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      // 最古の200キーが除かれ、記録対象の履歴は保持されたまま追記される
+      expect(raw['old-199']).toBeUndefined();
+      expect(raw['old-200']).toBeDefined();
+      expect(raw['old-500']).toHaveLength(2);
+      expect(raw['old-500'][1].error).toBe('existing-key-write');
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[GPUエラー履歴] GPU key eviction removed old keys: inputGpuCount=1200 evictedGpuCount=200 evictedEntryCount=200 resultingGpuCount=1000 maxGpuKeys=1000',
+        {
+          eviction: {
+            inputGpuCount: 1200,
+            evictedGpuCount: 200,
+            evictedEntryCount: 200,
+            resultingGpuCount: 1000,
+            maxGpuKeys: 1000
+          }
+        }
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('上限超過時に記録対象が最古鍵でも自分自身は除去されない', async () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const seed = {};
+    for (let i = 0; i < 1200; i++) seed[`old-${i}`] = [{ time: 't', error: 'e', stack: null, context: {} }];
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('old-0', 'oldest-key-write');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      // 最古鍵である記録対象は残り、除去は次の古い鍵から行われる
+      expect(raw['old-0']).toHaveLength(2);
+      expect(raw['old-0'][1].error).toBe('oldest-key-write');
+      expect(raw['old-1']).toBeUndefined();
+      expect(raw['old-200']).toBeUndefined();
+      expect(raw['old-201']).toBeDefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('上限ちょうどの履歴への既存鍵書き込みでは eviction も警告も出ない', async () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const seed = {};
+    for (let i = 0; i < 1000; i++) seed[`old-${i}`] = [{ time: 't', error: 'e', stack: null, context: {} }];
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('old-500', 'at-cap-write');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      expect(raw['old-0']).toBeDefined();
+      expect(raw['old-500']).toHaveLength(2);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   for (const root of [null, [], 'x', 42, true]) {
     it(`normalizes non-object root ${JSON.stringify(root)} before recording`, async () => {
       fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });

@@ -79,4 +79,16 @@ describe('GPU障害履歴', () => {
     expect(raw['old-200']).toBeUndefined();
     expect(raw['old-201']).toBeDefined();
   });
+
+  for (const root of [null, [], 'x', 42, true]) {
+    it(`normalizes non-object root ${JSON.stringify(root)} before recording`, async () => {
+      fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+      fs.writeFileSync(HISTORY_PATH, JSON.stringify(root));
+      await recordGpuError('probe-gpu', 'root-shape');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Array.isArray(raw)).toBe(false);
+      expect(raw['probe-gpu']).toHaveLength(1);
+      expect(getGpuErrorHistory('probe-gpu')).toHaveLength(1);
+    });
+  }
 });

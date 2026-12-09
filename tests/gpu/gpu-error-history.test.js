@@ -264,6 +264,77 @@ describe('GPU障害履歴', () => {
     }
   });
 
+  it('整数様キーが混ざっても eviction は列挙順でなく最古エントリ時刻の鍵から除く', async () => {
+    // JS のプロパティ列挙では整数様キー（"3" 等）が数値順に先行するため、
+    // Object.keys の順序を「古さ」とみなすと最近の整数様キーを最古と誤認する。
+    // 挿入順は gpu-true-oldest → "7" → "3" → "42" → filler-* で、
+    // 時刻も gpu-true-oldest が最古。"3" は挿入3番目・時刻も新しい側。
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const entry = (iso) => [{ time: iso, error: 'e', stack: null, context: {} }];
+    const seed = {};
+    seed['gpu-true-oldest'] = entry('2020-01-01T00:00:00.000Z');
+    seed['7'] = entry('2024-01-01T00:00:00.000Z');
+    seed['3'] = entry('2025-01-01T00:00:00.000Z');
+    seed['42'] = entry('2026-01-01T00:00:00.000Z');
+    for (let i = 0; i < 996; i++) seed[`filler-${i}`] = entry('2023-01-01T00:00:00.000Z');
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('brand-new-gpu', 'overflow');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      expect(raw['gpu-true-oldest']).toBeUndefined(); // 最古エントリ時刻の鍵が除かれた
+      expect(raw['3']).toBeDefined();  // 列挙順で先行する整数様キーでも新しいものは残る
+      expect(raw['7']).toBeDefined();
+      expect(raw['42']).toBeDefined();
+      expect(raw['brand-new-gpu']).toHaveLength(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[GPUエラー履歴] GPU key eviction removed old keys: inputGpuCount=1000 evictedGpuCount=1 evictedEntryCount=1 resultingGpuCount=1000 maxGpuKeys=1000',
+        {
+          eviction: {
+            inputGpuCount: 1000,
+            evictedGpuCount: 1,
+            evictedEntryCount: 1,
+            resultingGpuCount: 1000,
+            maxGpuKeys: 1000
+          }
+        }
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('整数様キー同士でも数値順でなく時刻順に除き、時刻の無い鍵は先に除く', async () => {
+    // "2" は数値順では "10" より前だが時刻は最古、"10" は最新。
+    // "no-evidence"（空配列＝時刻の証跡なし）は最後に挿入されても先に除かれる。
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const entry = (iso) => [{ time: iso, error: 'e', stack: null, context: {} }];
+    const seed = {};
+    seed['10'] = entry('2026-01-01T00:00:00.000Z');
+    seed['2'] = entry('2020-01-01T00:00:00.000Z');
+    for (let i = 0; i < 998; i++) seed[`filler-${i}`] = entry('2023-01-01T00:00:00.000Z');
+    seed['no-evidence'] = [];
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      await recordGpuError('brand-new-gpu', 'overflow');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(Object.keys(raw)).toHaveLength(1000);
+      // 除去は2件: 時刻なし → 最古時刻 "2" の順。数値順の先行だけでは決まらない
+      expect(raw['no-evidence']).toBeUndefined();
+      expect(raw['2']).toBeUndefined();
+      expect(raw['10']).toBeDefined();
+      expect(raw['filler-0']).toBeDefined();
+      expect(raw['brand-new-gpu']).toHaveLength(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('上限ちょうどの履歴への既存鍵書き込みでは eviction も警告も出ない', async () => {
     fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
     const seed = {};

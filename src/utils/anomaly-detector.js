@@ -41,7 +41,8 @@ function reportAnomaly(type, detail = {}) {
     let history = [];
     if (fs.existsSync(ANOMALY_HISTORY_PATH)) {
       try {
-        history = JSON.parse(fs.readFileSync(ANOMALY_HISTORY_PATH, 'utf-8'));
+        const parsed = JSON.parse(fs.readFileSync(ANOMALY_HISTORY_PATH, 'utf-8'));
+        history = Array.isArray(parsed) ? parsed : [];
       } catch (_) {
         history = [];
       }

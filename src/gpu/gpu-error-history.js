@@ -22,13 +22,27 @@ function loadHistory() {
   try {
     const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const truncations = [];
     for (const gpuId of Object.keys(parsed)) {
       if (!Array.isArray(parsed[gpuId])) {
         parsed[gpuId] = [];
       } else if (parsed[gpuId].length > MAX_ENTRIES_PER_GPU) {
+        const originalCount = parsed[gpuId].length;
         // 書き込み時ローテーションと同じく末尾（新しい方）を残し、古い方から落とす。
         parsed[gpuId] = parsed[gpuId].slice(-MAX_ENTRIES_PER_GPU);
+        truncations.push({
+          gpuId,
+          originalCount,
+          droppedCount: originalCount - MAX_ENTRIES_PER_GPU,
+          keptCount: MAX_ENTRIES_PER_GPU
+        });
       }
+    }
+    if (truncations.length > 0) {
+      const detail = truncations.map((t) =>
+        `gpuId=${JSON.stringify(t.gpuId)} originalCount=${t.originalCount} droppedCount=${t.droppedCount} keptCount=${t.keptCount}`
+      ).join('; ');
+      logger.warn(`[GPUエラー履歴] persisted history truncated to cap: ${detail}`, { truncations });
     }
     return parsed;
   } catch (e) {

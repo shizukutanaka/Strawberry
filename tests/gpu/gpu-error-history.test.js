@@ -2,8 +2,19 @@
 const fs = require('fs');
 const path = require('path');
 const { recordGpuError, getGpuErrorHistory } = require('../../src/gpu/gpu-error-history');
+const { logger } = require('../../src/utils/logger');
 
 const HISTORY_PATH = path.join(__dirname, '../../logs/gpu-error-history.json');
+
+function expectGpuErrorHistoryEntryContract(entry) {
+  expect(Object.keys(entry).sort()).toEqual(['context', 'error', 'stack', 'time']);
+  expect(new Date(entry.time).toISOString()).toBe(entry.time);
+  expect(typeof entry.error).toBe('string');
+  expect(entry.stack === null || typeof entry.stack === 'string').toBe(true);
+  expect(entry.context).not.toBeNull();
+  expect(typeof entry.context).toBe('object');
+  expect(Array.isArray(entry.context)).toBe(false);
+}
 
 describe('GPU障害履歴', () => {
   beforeEach(() => {
@@ -27,24 +38,71 @@ describe('GPU障害履歴', () => {
     expect(hist[99].error).toBe('err109');
   });
 
-  it('読み込み時もGPU別履歴を新しい100件へ制限し、無関係な書き込みで再保存する', async () => {
+  it('読み込み時もGPU別履歴を新しい100件へ制限し、切り捨て件数を警告ログへ出す', async () => {
     fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
     const oversized = Array.from({ length: 150 }, (_, i) => ({
       time: `t${i}`, error: `old-${i}`, stack: null, context: {}
     }));
     fs.writeFileSync(HISTORY_PATH, JSON.stringify({ oversized, other: [] }));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
 
-    const read = getGpuErrorHistory('oversized');
-    expect(read).toHaveLength(100);
-    expect(read[0].error).toBe('old-50');
-    expect(read[99].error).toBe('old-149');
+    try {
+      const read = getGpuErrorHistory('oversized');
+      expect(read).toHaveLength(100);
+      expect(read[0].error).toBe('old-50');
+      expect(read[99].error).toBe('old-149');
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[GPUエラー履歴] persisted history truncated to cap: gpuId="oversized" originalCount=150 droppedCount=50 keptCount=100',
+        {
+          truncations: [{
+            gpuId: 'oversized',
+            originalCount: 150,
+            droppedCount: 50,
+            keptCount: 100
+          }]
+        }
+      );
 
-    await recordGpuError('other', 'unrelated-write');
-    const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
-    expect(raw.oversized).toHaveLength(100);
-    expect(raw.oversized[0].error).toBe('old-50');
-    expect(raw.oversized[99].error).toBe('old-149');
-    expect(raw.other).toHaveLength(1);
+      await recordGpuError('other', 'unrelated-write');
+      const raw = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
+      expect(raw.oversized).toHaveLength(100);
+      expect(raw.oversized[0].error).toBe('old-50');
+      expect(raw.oversized[99].error).toBe('old-149');
+      expect(raw.other).toHaveLength(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('上限以内の履歴では切り捨て警告を出さない', () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const entries = Array.from({ length: 100 }, (_, i) => ({
+      time: `t${i}`, error: `kept-${i}`, stack: null, context: {}
+    }));
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify({ withinCap: entries }));
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    try {
+      expect(getGpuErrorHistory('withinCap')).toHaveLength(100);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('producer が書く要素形を将来 reader 用の契約として固定する', async () => {
+    await recordGpuError('contract-string', 'string-error', { source: 'string-producer' });
+    await recordGpuError('contract-error-object', new Error('object-error'), { orderId: 'order-1' });
+
+    const stringEntry = getGpuErrorHistory('contract-string')[0];
+    const errorObjectEntry = getGpuErrorHistory('contract-error-object')[0];
+    expectGpuErrorHistoryEntryContract(stringEntry);
+    expectGpuErrorHistoryEntryContract(errorObjectEntry);
+    expect(stringEntry.error).toBe('string-error');
+    expect(stringEntry.stack).toBeNull();
+    expect(errorObjectEntry.error).toBe('object-error');
+    expect(typeof errorObjectEntry.stack).toBe('string');
+    expect(errorObjectEntry.context).toEqual({ orderId: 'order-1' });
   });
 
   it('並行 recordGpuError がエントリを失わない（lost-update 回帰）', async () => {

@@ -18,7 +18,11 @@ function loadHistory() {
   if (!fs.existsSync(HISTORY_PATH)) return {};
   try {
     const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf-8'));
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    for (const gpuId of Object.keys(parsed)) {
+      if (!Array.isArray(parsed[gpuId])) parsed[gpuId] = [];
+    }
+    return parsed;
   } catch (e) {
     logger.error('Failed to load GPU error history:', e);
     // 破損ファイルを退避: このまま {} を返すと呼び出し側の saveHistory が破損ファイルを

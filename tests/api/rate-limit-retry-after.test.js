@@ -8,6 +8,30 @@ const express = require('express');
 const request = require('supertest');
 const limiter = require('../../src/api/middleware/rate-limit');
 const { authLimiter } = require('../../src/api/middleware/rate-limit');
+const { _envLimit } = require('../../src/api/middleware/rate-limit');
+
+describe('_envLimit（env 上限のパース）', () => {
+  const KEY = 'RATE_LIMIT_MAX';
+  afterEach(() => { delete process.env[KEY]; });
+  test('未設定なら既定値', () => {
+    delete process.env[KEY];
+    expect(_envLimit(KEY, 60)).toBe(60);
+  });
+  test('正の整数はそのまま使う', () => {
+    process.env[KEY] = '5';
+    expect(_envLimit(KEY, 60)).toBe(5);
+  });
+  test('負値は素通りさせず既定値へ（max が負値だと全リクエスト 429 化する）', () => {
+    process.env[KEY] = '-5';
+    expect(_envLimit(KEY, 60)).toBe(60);
+  });
+  test('0・数値でない値・非整数は既定値へ', () => {
+    for (const bad of ['0', 'abc', '1.5']) {
+      process.env[KEY] = bad;
+      expect(_envLimit(KEY, 60)).toBe(60);
+    }
+  });
+});
 
 const SAVED_ENV = {};
 

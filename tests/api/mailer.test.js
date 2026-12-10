@@ -78,6 +78,43 @@ describe('mailer.js', () => {
     restore();
   });
 
+  test('SMTP_PORT が数値でない場合は NaN を渡さず既定 587 へフォールバックする', async () => {
+    const { mailer, nodemailer, restore } = loadMailer({
+      SMTP_HOST: 'smtp.example.com', SMTP_PORT: 'abc', SMTP_USER: 'u', SMTP_PASS: 'p', MASTER_EMAIL_FROM: 'from@x.jp',
+    });
+    await mailer.sendMail('a@b.c', 's', 'h');
+    const opts = nodemailer.createTransport.mock.calls[0][0];
+    expect(opts.port).toBe(587);
+    restore();
+  });
+
+  test('SMTP_PORT が範囲外（0／65536超）の場合は既定 587 へフォールバックする', async () => {
+    for (const bad of ['0', '-1', '65536']) {
+      const { mailer, nodemailer, restore } = loadMailer({
+        SMTP_HOST: 'smtp.example.com', SMTP_PORT: bad, SMTP_USER: 'u', SMTP_PASS: 'p', MASTER_EMAIL_FROM: 'from@x.jp',
+      });
+      await mailer.sendMail('a@b.c', 's', 'h');
+      const opts = nodemailer.createTransport.mock.calls[0][0];
+      expect(opts.port).toBe(587);
+      restore();
+    }
+  });
+
+  test('タイムアウト env が数値でない場合は NaN でなく既定値になる', async () => {
+    const saved = process.env.SMTP_TIMEOUT_MS;
+    process.env.SMTP_TIMEOUT_MS = 'abc';
+    const { mailer, nodemailer, restore } = loadMailer({
+      SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASS: 'p', MASTER_EMAIL_FROM: 'from@x.jp',
+    });
+    await mailer.sendMail('a@b.c', 's', 'h');
+    const opts = nodemailer.createTransport.mock.calls[0][0];
+    expect(opts.connectionTimeout).toBe(10000);
+    expect(opts.greetingTimeout).toBe(10000);
+    expect(opts.socketTimeout).toBe(30000);
+    restore();
+    if (saved === undefined) delete process.env.SMTP_TIMEOUT_MS; else process.env.SMTP_TIMEOUT_MS = saved;
+  });
+
   test('transporter は遅延生成され再利用される（sendMail のたびに createTransport しない）', async () => {
     const { mailer, nodemailer, restore } = loadMailer({
       SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASS: 'p', MASTER_EMAIL_FROM: 'from@x.jp',

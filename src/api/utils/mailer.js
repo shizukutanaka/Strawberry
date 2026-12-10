@@ -3,6 +3,22 @@
 // nodemailer による SMTP 直送。マスター3段階認証のコード配送を担うため
 // 認証情報の機密性がクリティカル。
 const nodemailer = require('nodemailer');
+const { logger } = require('../../utils/logger');
+
+// env の数値パース（utils/config.js の safeInt と同流儀）: NaN・範囲外は
+// 黙って別物に化けさせず、警告して既定値へフォールバックする。
+// （例: SMTP_PORT="abc" の NaN が nodemailer へ渡ると接続先が不定になり、
+//  NaN タイムアウトは「応答しないサーバで永久滞留しない」守りを無効化する）
+function envInt(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    logger.warn(`Invalid ${name}="${raw}", expected integer ${min}-${max}; using default ${fallback}`);
+    return fallback;
+  }
+  return n;
+}
 
 // SMTP 設定が未投入なら、nodemailer の不明瞭な接続失敗ではなく
 // 「どの env が足りないか」の分かるエラーで止める。
@@ -17,7 +33,7 @@ let transporter = null;
 function getTransporter() {
   if (transporter) return transporter;
   const host = requiredEnv('SMTP_HOST', 'master-auth のメール認証コード送信');
-  const port = Number(process.env.SMTP_PORT || 587);
+  const port = envInt('SMTP_PORT', 587, 1, 65535);
   const secure = port === 465;
   transporter = nodemailer.createTransport({
     host,
@@ -34,9 +50,9 @@ function getTransporter() {
     },
     // タイムアウト未設定だと応答しない SMTP サーバで master-auth のログイン要求が
     // 永久滞留する。connection/greeting/socket の3系統を明示する。
-    connectionTimeout: Number(process.env.SMTP_CONNECTION_TIMEOUT_MS || process.env.SMTP_TIMEOUT_MS || 10000),
-    greetingTimeout: Number(process.env.SMTP_GREETING_TIMEOUT_MS || process.env.SMTP_TIMEOUT_MS || 10000),
-    socketTimeout: Number(process.env.SMTP_SOCKET_TIMEOUT_MS || process.env.SMTP_TIMEOUT_MS || 30000),
+    connectionTimeout: envInt('SMTP_CONNECTION_TIMEOUT_MS', envInt('SMTP_TIMEOUT_MS', 10000, 1, 600000), 1, 600000),
+    greetingTimeout: envInt('SMTP_GREETING_TIMEOUT_MS', envInt('SMTP_TIMEOUT_MS', 10000, 1, 600000), 1, 600000),
+    socketTimeout: envInt('SMTP_SOCKET_TIMEOUT_MS', envInt('SMTP_TIMEOUT_MS', 30000, 1, 600000), 1, 600000),
   });
   return transporter;
 }

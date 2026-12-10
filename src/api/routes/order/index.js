@@ -224,7 +224,23 @@ function resolvePositiveIntEnv(name, def) {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return def;
   const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : def;
+  if (!Number.isInteger(n) || n < 1) {
+    logger.warn(`Invalid ${name}="${raw}", expected positive integer; using default ${def}`);
+    return def;
+  }
+  return n;
+}
+// 率系 env（0 < r <= 1 の有限数。棄却率の閾値用）: 負値・0・1超・NaN は
+// ゲートの恒真/恒偽化を招くため警告して既定値へフォールバックする。
+function resolveRateEnv(name, def) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || n > 1) {
+    logger.warn(`Invalid ${name}="${raw}", expected finite number in (0, 1]; using default ${def}`);
+    return def;
+  }
+  return n;
 }
 const MAX_ORDER_SCHEDULE_AHEAD_DAYS = resolvePositiveIntEnv('MAX_ORDER_SCHEDULE_AHEAD_DAYS', 90); // pending TTL と整合
 
@@ -245,7 +261,7 @@ function invalidateRepCache(userId) {
 // また共有 IP (NAT) では無関係ユーザーを巻き込んでしまう。
 // ここでは id ベースの滑動ウィンドウで「ユーザー単位」の短時間爆発を抑制する。
 const _orderCreateRateState = new Map(); // userId → { count, windowStart }
-const ORDER_CREATE_RATE_LIMIT = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;  // per window
+const ORDER_CREATE_RATE_LIMIT = resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);  // per window
 const ORDER_CREATE_RATE_WINDOW_MS = 60_000; // 1 minute sliding window
 function _checkOrderCreateRateLimit(userId) {
   const now = Date.now();
@@ -778,7 +794,7 @@ router.post('/',
     const { rate: btcToJPY } = await fetchRateInfo();
 
     // 洪水防止: 2 段階チェック（単一 getAll() で両チェックを完結させ余分な I/O を避ける）。
-    const MAX_GLOBAL_PENDING_PER_USER = Number(process.env.MAX_PENDING_ORDERS_PER_USER) || 50;
+    const MAX_GLOBAL_PENDING_PER_USER = resolvePositiveIntEnv('MAX_PENDING_ORDERS_PER_USER', 50);
     const MAX_PENDING_ORDERS_PER_USER_GPU = 5;
     const userBlockingOrders = OrderRepository.getAll().filter(
       (o) => o.userId === req.user.id && BLOCKING_ORDER_STATUSES.has(o.status)
@@ -1088,8 +1104,8 @@ router.post('/:id/dispute',
     // per-user open-disputes カウントは内側でチェックするため保護される。
     return withLock(`order:${order.id}:dispute`, async () => {
       if (req.user.role !== 'admin') {
-        const MIN_RESOLVED = Number(process.env.MIN_RESOLVED_DISPUTES) || 3;
-        const MAX_DENIED_RATE = Number(process.env.MAX_DENIED_DISPUTE_RATE) || 0.67;
+        const MIN_RESOLVED = resolvePositiveIntEnv('MIN_RESOLVED_DISPUTES', 3);
+        const MAX_DENIED_RATE = resolveRateEnv('MAX_DENIED_DISPUTE_RATE', 0.67);
         const UserRepository = require('../../../db/json/UserRepository');
         const me = UserRepository.getById(req.user.id);
         const denied = (me && me.deniedDisputeCount) || 0;
@@ -1101,7 +1117,7 @@ router.post('/:id/dispute',
         }
         // 未解決係争の絶対数上限: 解決歴がないアカウントでも複数の未解決係争でプロバイダを
         // DoS できるため（1件/注文の制限はあるが多数の注文で迂回可能）。
-        const MAX_OPEN_DISPUTES = Number(process.env.MAX_OPEN_DISPUTES_PER_USER) || 3;
+        const MAX_OPEN_DISPUTES = resolvePositiveIntEnv('MAX_OPEN_DISPUTES_PER_USER', 3);
         const openDisputes = OrderRepository.getAll().filter(
           (o) => o.dispute && o.dispute.raisedBy === req.user.id && o.status === 'disputed'
         ).length;
@@ -1647,3 +1663,5 @@ module.exports._reapUsageSessions = reapUsageSessions;
 module.exports._sweepHeartbeatSlaBreaches = sweepHeartbeatSlaBreaches;
 module.exports._OrderUsageSession = OrderUsageSession;
 module.exports._checkOrderCreateRateLimit = _checkOrderCreateRateLimit;
+module.exports._resolvePositiveIntEnv = resolvePositiveIntEnv;
+module.exports._resolveRateEnv = resolveRateEnv;

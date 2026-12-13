@@ -259,7 +259,70 @@ describe('startGpuAutoHeal env wiring', () => {
     process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD = '5';
     const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
     expect(h._timer).not.toBeNull();
+    expect(h.intervalMs).toBe(60000);
     expect(h.failureThreshold).toBe(5);
     h.stop();
+  });
+
+  // env 数値ガード: 0/負値/非数値/非有限/小数の threshold は警告して既定値 3 へ
+  // フォールバックし、不正 interval は警告して 0（起動しない）へ倒す。
+  describe('invalid env values', () => {
+    beforeEach(() => {
+      delete process.env.GPU_AUTO_HEAL_INTERVAL_MS;
+      delete process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD;
+      logger.warn.mockClear();
+    });
+
+    it.each(['0', '-2', 'abc', '1e999', '2.9'])(
+      'falls back to default threshold 3 for GPU_AUTO_HEAL_FAILURE_THRESHOLD="%s"',
+      (raw) => {
+        process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD = raw;
+        const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+        expect(h.failureThreshold).toBe(3);
+      }
+    );
+
+    it('uses default threshold 3 when GPU_AUTO_HEAL_FAILURE_THRESHOLD is unset', () => {
+      const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(h.failureThreshold).toBe(3);
+    });
+
+    it('accepts a valid GPU_AUTO_HEAL_FAILURE_THRESHOLD', () => {
+      process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD = '5';
+      const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(h.failureThreshold).toBe(5);
+    });
+
+    it.each(['abc', '-5', '1e999', '0'])(
+      'disables auto-heal (intervalMs 0) for GPU_AUTO_HEAL_INTERVAL_MS="%s"',
+      (raw) => {
+        process.env.GPU_AUTO_HEAL_INTERVAL_MS = raw;
+        const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+        expect(h.intervalMs).toBe(0);
+        expect(h._timer).toBeNull();
+      }
+    );
+
+    it('resolves intervalMs 0 when GPU_AUTO_HEAL_INTERVAL_MS is unset', () => {
+      const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(h.intervalMs).toBe(0);
+    });
+
+    it('warns with the variable name, value, and fallback on invalid env', () => {
+      process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD = 'abc';
+      startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('GPU_AUTO_HEAL_FAILURE_THRESHOLD="abc"')
+      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('3'));
+    });
+
+    it('explicit intervalMs/failureThreshold args bypass env validation', () => {
+      process.env.GPU_AUTO_HEAL_INTERVAL_MS = '60000';
+      process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD = 'abc';
+      const h = startGpuAutoHeal(makeManager(), { intervalMs: 0, failureThreshold: 7, allowInTest: true });
+      expect(h.intervalMs).toBe(0);
+      expect(h.failureThreshold).toBe(7);
+    });
   });
 });

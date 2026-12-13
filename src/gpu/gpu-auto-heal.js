@@ -148,22 +148,49 @@ class GpuAutoHealer {
   }
 }
 
+// env 数値検証は order/index.js の resolvePositiveIntEnv と同流儀:
+// 範囲外・非数値は警告して既定値へフォールバック（黙って受理しない）。
+// failureThreshold は 0 以下だと初回失敗で即修復（destroy）が発火し、
+// NaN/Infinity だと永遠に発火しない契約違反になるため正の整数のみ採用する。
+function _resolveFailureThresholdEnv() {
+  const raw = process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD;
+  if (raw === undefined || raw === '') return DEFAULT_FAILURE_THRESHOLD;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    logger.warn(`Invalid GPU_AUTO_HEAL_FAILURE_THRESHOLD="${raw}", expected positive integer; using default ${DEFAULT_FAILURE_THRESHOLD}`);
+    return DEFAULT_FAILURE_THRESHOLD;
+  }
+  return n;
+}
+
+// interval は未設定・空文字なら 0（opt-in しない）。設定されていれば
+// 正の有限数値のみ採用。NaN は無言で起動しない失敗、Infinity は setInterval
+// Overflow で実質 1ms 暴走になるため、不正値は警告して 0（起動しない）へ倒す。
+// ms 単位で小数を禁じる根拠はないため整数は要求しない。
+function _resolveIntervalMsEnv() {
+  const raw = process.env.GPU_AUTO_HEAL_INTERVAL_MS;
+  if (raw === undefined || raw === '') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    logger.warn(`Invalid GPU_AUTO_HEAL_INTERVAL_MS="${raw}", expected positive finite number; auto-heal disabled`);
+    return 0;
+  }
+  return n;
+}
+
 // services.js のシングルトンに対して呼ぶ起動ヘルパー。env 未設定なら起動しない（opt-in）。
+// 明示引数（intervalMs / failureThreshold が undefined でない）は呼び出し側の
+// 責任として従来どおり検証せずそのまま採用する。
 function startGpuAutoHeal(vgpuManager, { gpuRepository, intervalMs, failureThreshold, allowInTest } = {}) {
-  const resolvedInterval = intervalMs !== undefined
-    ? intervalMs
-    : Number(process.env.GPU_AUTO_HEAL_INTERVAL_MS || 0);
   const healer = new GpuAutoHealer({
     vgpuManager,
     gpuRepository,
-    intervalMs: resolvedInterval,
-    failureThreshold: failureThreshold !== undefined
-      ? failureThreshold
-      : Number(process.env.GPU_AUTO_HEAL_FAILURE_THRESHOLD || DEFAULT_FAILURE_THRESHOLD),
+    intervalMs: intervalMs !== undefined ? intervalMs : _resolveIntervalMsEnv(),
+    failureThreshold: failureThreshold !== undefined ? failureThreshold : _resolveFailureThresholdEnv(),
     allowInTest,
   });
   healer.start();
   return healer;
 }
 
-module.exports = { GpuAutoHealer, startGpuAutoHeal };
+module.exports = { GpuAutoHealer, startGpuAutoHeal, _resolveIntervalMsEnv, _resolveFailureThresholdEnv };

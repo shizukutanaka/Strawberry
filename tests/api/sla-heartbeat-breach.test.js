@@ -108,3 +108,37 @@ describe('SLA heartbeat-breach sweep', () => {
     cleanupProvider(providerId);
   });
 });
+
+describe('SLA_PROVIDER_HEARTBEAT_TIMEOUT_MS env ガード', () => {
+  it('Infinity でもスイープを無効化せず、既定 5 分の閾値へフォールバックする', () => {
+    const ENV_KEY = 'SLA_PROVIDER_HEARTBEAT_TIMEOUT_MS';
+    const saved = process.env[ENV_KEY];
+    process.env[ENV_KEY] = 'Infinity';
+    let freshRouter;
+    try {
+      jest.isolateModules(() => { freshRouter = require('../../src/api/routes/order'); });
+    } finally {
+      if (saved === undefined) delete process.env[ENV_KEY];
+      else process.env[ENV_KEY] = saved;
+    }
+
+    const providerId = `slaenv-${Date.now()}`;
+    const order = OrderRepository.create({
+      gpuId: `gpu-slaenv-${Date.now()}`, userId: 'sla-env-renter', providerId,
+      status: 'active', durationMinutes: 60, pricePerHour: 1000, totalPrice: 1000,
+    });
+    const now = Date.now();
+    const session = new freshRouter._OrderUsageSession(order.id, providerId, 'sla-env-renter');
+    session.lastLenderHeartbeat = now - 10 * 60 * 1000;
+    session.lastRenterHeartbeat = now - 10 * 60 * 1000;
+    freshRouter._usageSessions.set(order.id, session);
+
+    const breached = freshRouter._sweepHeartbeatSlaBreaches(now);
+    expect(breached.some((b) => b.id === order.id)).toBe(true);
+    expect(OrderRepository.getById(order.id).status).toBe('completed');
+    expect(OrderRepository.getById(order.id).slaBreach).toBe(true);
+
+    freshRouter._usageSessions.delete(order.id);
+    cleanupProvider(providerId);
+  });
+});

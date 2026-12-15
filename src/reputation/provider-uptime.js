@@ -18,13 +18,47 @@
 const UptimeRepository = require('../db/json/UptimeRepository');
 const { logger } = require('../core/logger');
 
+// Node の setTimeout/setInterval は signed 32bit ms までしか保持できず、
+// 上限超過・Infinity は warning とともに実質 1ms へ縮退する。タイマーへ渡す
+// env はこの上限を契約境界として検証する。
+const MAX_TIMER_INTERVAL_MS = 2147483647;
+
+// env 数値検証は gpu-auto-heal.js / order/index.js と同流儀:
+// 未設定・空文字は既定値、非数値・非有限・0以下・表現不能な上限超過は警告して
+// 既定値へフォールバックする。正の値は従来どおり min へクランプする
+// （UPTIME_* の下限は公開ドキュメント済みの契約）。
+function resolvePositiveMsEnv(name, def, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || (max !== undefined && n > max)) {
+    const range = max !== undefined ? ` in (0, ${max}]` : '';
+    logger.warn(`Invalid ${name}="${raw}", expected positive finite number${range}; using default ${def}`);
+    return def;
+  }
+  return Math.max(min, n);
+}
+
+// 件数系 env は正の整数のみ採用する。Infinity は「常に計測中」へ固定し、
+// 小数は必要ビート数を暗黙に切り上げるため、黙って受理しない。
+function resolvePositiveIntEnv(name, def) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    logger.warn(`Invalid ${name}="${raw}", expected positive integer; using default ${def}`);
+    return def;
+  }
+  return n;
+}
+
 // ハートビートは最頻パスのため、1ビート毎に uptime.json を読み書き（getByProviderId
 // の load + create/update の load+write = 計3回の全量 I/O）すると増幅する。
 // そこで差分をプロセス内の pending に溜め、UPTIME_FLUSH_INTERVAL_MS ごとに一括で
 // 反映する（getAll + updateMany = 2 I/O）。落ちた場合の喪失窓は1フラッシュ周期で、
 // best-effort 稼働統計として許容する。読み取り側は pending を上乗せして返すため
 // API から見える値は常に最新。
-const FLUSH_INTERVAL_MS = Math.max(1000, Number(process.env.UPTIME_FLUSH_INTERVAL_MS) || 30000);
+const FLUSH_INTERVAL_MS = resolvePositiveMsEnv('UPTIME_FLUSH_INTERVAL_MS', 30000, 1000, MAX_TIMER_INTERVAL_MS);
 const _pending = new Map(); // providerId → { beats, gapEvents, sessions, breaches, lastBeatAt, lastBreachAt }
 const _knownProviders = new Set(); // uptime.json にレコードが存在すると確認済みの providerId
 let _lastFlushAt = 0;
@@ -109,12 +143,12 @@ if (_flushTimer) {
 // 前回ビートからこの時間を超えて次のビートが来たら「切断イベント」1回とみなす。
 // heartbeat の最小間隔は既定 10s。その 6 倍（60s）を超える空白は、
 // 単なる送信タイミングのブレではなく実際のダウン/復帰と判断する。
-const GAP_THRESHOLD_MS = Math.max(30000, Number(process.env.UPTIME_GAP_THRESHOLD_MS) || 60000);
+const GAP_THRESHOLD_MS = resolvePositiveMsEnv('UPTIME_GAP_THRESHOLD_MS', 60000, 30000);
 
 // スコアを表示してよい最小サンプル数（ビート数）。これ未満は「計測中」扱いとし、
 // 数回のビートだけで満点/ゼロ点が確定する誤誘導を避ける（Vast.ai の「Verified は
 // 稼働実績で獲得」と同じ発想）。
-const MIN_BEATS_FOR_SCORE = Math.max(1, Number(process.env.UPTIME_MIN_BEATS) || 20);
+const MIN_BEATS_FOR_SCORE = resolvePositiveIntEnv('UPTIME_MIN_BEATS', 20);
 
 // SLA 違反（レンタル中にプロバイダーのハートビートが途絶＝実質ダウン）1 件あたりの
 // スコア減点。散発的な gap（一時的な送信ブレ）より重く扱う: 「箱が落ちた」は
@@ -276,4 +310,7 @@ module.exports = {
   FLUSH_INTERVAL_MS,
   _flushPending,
   _resetVolatileState,
+  _resolvePositiveMsEnv: resolvePositiveMsEnv,
+  _resolvePositiveIntEnv: resolvePositiveIntEnv,
+  _MAX_TIMER_INTERVAL_MS: MAX_TIMER_INTERVAL_MS,
 };

@@ -4,6 +4,7 @@
 const request = require('supertest');
 const { app } = require('../../src/api/server');
 const GpuRepository = require('../../src/db/json/GpuRepository');
+const OrderRepository = require('../../src/db/json/OrderRepository');
 const orderRouter = require('../../src/api/routes/order');
 
 describe('Order time ceilings (duration + schedule horizon)', () => {
@@ -65,8 +66,8 @@ describe('Order time ceilings (duration + schedule horizon)', () => {
 // env 数値ガード: Number(process.env.X) || 既定値 だと負値・小数・範囲外が素通りして
 // 上限が実質1件化・全滅化・ゲート不発化する。mailer.js envInt / rate-limit.js envLimit
 // と同流儀（未設定・空文字は既定値、違反は warn して既定値へフォールバック）を検証する。
-describe('order route env 数値ガード（_resolvePositiveIntEnv / _resolveRateEnv）', () => {
-  const { _resolvePositiveIntEnv, _resolveRateEnv } = orderRouter;
+describe('order route env 数値ガード（_resolvePositiveIntEnv / _resolvePositiveMsEnv / _resolveRateEnv）', () => {
+  const { _resolvePositiveIntEnv, _resolvePositiveMsEnv, _resolveRateEnv } = orderRouter;
   const KEY = 'TEST_ORDER_ENV_GUARD';
 
   afterEach(() => { delete process.env[KEY]; });
@@ -100,6 +101,21 @@ describe('order route env 数値ガード（_resolvePositiveIntEnv / _resolveRat
     }
   });
 
+  it('正の ms: 有限の正値は受理・下限はクランプ、非有限・非数値・0以下は既定値へフォールバック', () => {
+    delete process.env[KEY];
+    expect(_resolvePositiveMsEnv(KEY, 10000, 1000)).toBe(10000);
+    process.env[KEY] = '';
+    expect(_resolvePositiveMsEnv(KEY, 10000, 1000)).toBe(10000);
+    process.env[KEY] = '20000';
+    expect(_resolvePositiveMsEnv(KEY, 10000, 1000)).toBe(20000);
+    process.env[KEY] = '500';
+    expect(_resolvePositiveMsEnv(KEY, 10000, 1000)).toBe(1000);
+    for (const bad of ['0', '-1', 'abc', 'NaN', 'Infinity', '-Infinity', '1e999']) {
+      process.env[KEY] = bad;
+      expect(_resolvePositiveMsEnv(KEY, 10000, 1000)).toBe(10000);
+    }
+  });
+
   it('ORDER_CREATE_RATE_LIMIT="-5" でモジュール再読み込みしても既定10件まで許可する', () => {
     const ENV_KEY = 'ORDER_CREATE_RATE_LIMIT';
     const saved = process.env[ENV_KEY];
@@ -116,5 +132,55 @@ describe('order route env 数値ガード（_resolvePositiveIntEnv / _resolveRat
       expect(fresh._checkOrderCreateRateLimit('env-guard-user')).toBe(true);
     }
     expect(fresh._checkOrderCreateRateLimit('env-guard-user')).toBe(false);
+  });
+});
+
+describe('HEARTBEAT_MIN_INTERVAL_MS env ガード（実 endpoint）', () => {
+  const ENV_KEY = 'HEARTBEAT_MIN_INTERVAL_MS';
+  const saved = {};
+
+  beforeAll(() => { saved[ENV_KEY] = process.env[ENV_KEY]; });
+  afterAll(() => {
+    if (saved[ENV_KEY] === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = saved[ENV_KEY];
+  });
+
+  it('Infinity でも初回 heartbeat を 429 へ固定せず、既定 10s の頻度制限へ倒す', async () => {
+    const suffix = Date.now().toString(36);
+    const password = 'TestPass123!';
+    async function registerAndLogin(name, role) {
+      const email = `${name}@example.com`;
+      await request(app).post('/api/v1/users/register')
+        .send({ username: name, email, password, ...(role ? { role } : {}) });
+      const login = await request(app).post('/api/v1/users/login').send({ email, password });
+      return {
+        token: login.body.token,
+        id: JSON.parse(Buffer.from(login.body.token.split('.')[1], 'base64url').toString('utf8')).id,
+      };
+    }
+    const provider = await registerAndLogin(`hbp${suffix}`.slice(0, 20), 'provider');
+    const renter = await registerAndLogin(`hbr${suffix}`.slice(0, 20));
+    const order = OrderRepository.create({
+      gpuId: `gpu-hb-${suffix}`,
+      userId: renter.id,
+      providerId: provider.id,
+      status: 'active',
+      durationMinutes: 60,
+      pricePerHour: 100,
+      totalPrice: 100,
+    });
+
+    process.env[ENV_KEY] = 'Infinity';
+    const beat = () => request(app).post(`/api/v1/orders/${order.id}/heartbeat`)
+      .set('Authorization', `Bearer ${provider.token}`)
+      .send({ role: 'lender' });
+    const first = await beat();
+    const second = await beat();
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(429);
+    expect(second.body.error).toContain('Minimum interval: 10s');
+
+    orderRouter._usageSessions.delete(order.id);
   });
 });

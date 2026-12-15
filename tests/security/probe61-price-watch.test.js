@@ -574,24 +574,31 @@ describe('GET /api/v1/users/me/watches', () => {
 // ── Hardening: per-user cap + orphan cleanup ───────────────────────────────
 
 describe('watch resource limits and lifecycle', () => {
+  const path = require('path');
   const WatchRepository = require('../../src/db/json/WatchRepository');
   const GpuRepo = require('../../src/db/json/GpuRepository');
+  const { resolveDataDir } = require('../../src/db/json/data-dir');
+  const { atomicWriteJSON } = require('../../src/db/json/atomicWrite');
+
+  function seedWatches(records) {
+    const file = path.join(resolveDataDir(), 'watches.json');
+    atomicWriteJSON(file, [...WatchRepository.getAll(), ...records]);
+  }
 
   it('enforces a per-user watch cap (429) and does not persist the over-limit watch', async () => {
     const provider = await registerAndLogin('provcap');
     const renter = await registerAndLogin('rentcap');
     // Seed the user at the cap directly in the repo (fast — avoids 200 HTTP calls).
     const MAX = 200;
-    for (let i = 0; i < MAX; i++) {
-      WatchRepository.create({
-        userId: renter.id,
-        gpuId: `seed-${renter.id}-${i}`,
-        targetPrice: 1.0,
-        lastNotifiedPrice: null,
-        lastNotifiedAt: null,
-        createdAt: new Date().toISOString(),
-      });
-    }
+    seedWatches(Array.from({ length: MAX }, (_, i) => ({
+      id: `seed-watch-${renter.id}-${i}`,
+      userId: renter.id,
+      gpuId: `seed-${renter.id}-${i}`,
+      targetPrice: 1.0,
+      lastNotifiedPrice: null,
+      lastNotifiedAt: null,
+      createdAt: new Date().toISOString(),
+    })));
     const gpu = createGpu(provider.id, 3.0);
     const res = await request(app)
       .post(`/api/v1/gpus/${gpu.id}/watch`)
@@ -614,14 +621,13 @@ describe('watch resource limits and lifecycle', () => {
       .set('Authorization', `Bearer ${renter.token}`)
       .send({ targetPrice: 2.0 });
     // Fill the rest up to the cap.
-    for (let i = 0; i < 199; i++) {
-      WatchRepository.create({
-        userId: renter.id,
-        gpuId: `seed2-${renter.id}-${i}`,
-        targetPrice: 1.0,
-        createdAt: new Date().toISOString(),
-      });
-    }
+    seedWatches(Array.from({ length: 199 }, (_, i) => ({
+      id: `seed2-watch-${renter.id}-${i}`,
+      userId: renter.id,
+      gpuId: `seed2-${renter.id}-${i}`,
+      targetPrice: 1.0,
+      createdAt: new Date().toISOString(),
+    })));
     // Re-POST the same GPU → upsert, must succeed (200) even though at cap.
     const res = await request(app)
       .post(`/api/v1/gpus/${gpu.id}/watch`)

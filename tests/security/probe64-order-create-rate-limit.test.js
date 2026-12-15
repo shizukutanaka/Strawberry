@@ -81,7 +81,7 @@ describe('POST /orders per-user rate limit', () => {
   });
 
   it('rate limit is configurable and defaults to a positive integer', () => {
-    const limit = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;
+    const limit = orderRouter._resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);
     expect(limit).toBeGreaterThan(0);
     expect(Number.isInteger(limit)).toBe(true);
   });
@@ -101,7 +101,7 @@ describe('POST /orders per-user rate limit', () => {
   });
 
   it('returns 429 after the user exceeds ORDER_CREATE_RATE_LIMIT in one window', async () => {
-    const limit = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;
+    const limit = orderRouter._resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);
     resetRateState(renterA.id);
 
     // Fire limit+1 requests. The first `limit` should not be 429;
@@ -119,7 +119,7 @@ describe('POST /orders per-user rate limit', () => {
   });
 
   it('returns 429 error message mentioning the rate limit', async () => {
-    const limit = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;
+    const limit = orderRouter._resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);
     resetRateState(renterA.id);
 
     // Exhaust the limit
@@ -143,7 +143,7 @@ describe('POST /orders per-user rate limit', () => {
   });
 
   it('resetting the state window allows the same user to create orders again', async () => {
-    const limit = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;
+    const limit = orderRouter._resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);
 
     // Exhaust
     resetRateState(renterA.id);
@@ -168,7 +168,7 @@ describe('POST /orders per-user rate limit', () => {
   });
 
   it('user B is unaffected when user A hits the rate limit', async () => {
-    const limit = Number(process.env.ORDER_CREATE_RATE_LIMIT) || 10;
+    const limit = orderRouter._resolvePositiveIntEnv('ORDER_CREATE_RATE_LIMIT', 10);
 
     // Exhaust renterA
     resetRateState(renterA.id);

@@ -28,6 +28,45 @@ function mapArch(arch) {
   return { x64: 'x86_64', ia32: 'x86', arm: 'arm', arm64: 'arm64', aarch64: 'aarch64' }[arch] || 'x86_64';
 }
 
+const GPU_NUMERIC_ENV = {
+  GPU_MEMORY_GB: { defaultValue: 8, min: 1, max: 8192 },
+  GPU_CLOCK_MHZ: { defaultValue: 1500, min: 100, max: 20000 },
+  GPU_POWER_WATT: { defaultValue: 120, min: 1, max: 20000 },
+  GPU_PRICE_PER_HOUR: { defaultValue: 0.10, min: 0.00001, max: 1000000 },
+};
+
+function resolveGpuNumberEnv(name, env = process.env) {
+  const spec = GPU_NUMERIC_ENV[name];
+  const raw = env[name];
+  if (raw === undefined || raw === '') return spec.defaultValue;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < spec.min || n > spec.max) {
+    console.warn(`[gpu-auto-register] Invalid ${name}="${raw}", expected finite number in [${spec.min}, ${spec.max}]; using default ${spec.defaultValue}`);
+    return spec.defaultValue;
+  }
+  return n;
+}
+
+function buildGpuInfo(gpu, osName, arch, env = process.env) {
+  return {
+    name: `${gpu.vendor} ${gpu.model}`.slice(0, 128),
+    vendor: gpu.vendor,
+    model: gpu.model.slice(0, 128),
+    apiType: gpu.apiType,
+    driverVersion: String(gpu.driverVersion).slice(0, 64),
+    os: osName,
+    arch: mapArch(arch),
+    memoryGB: resolveGpuNumberEnv('GPU_MEMORY_GB', env),
+    clockMHz: resolveGpuNumberEnv('GPU_CLOCK_MHZ', env),
+    powerWatt: resolveGpuNumberEnv('GPU_POWER_WATT', env),
+    pricePerHour: resolveGpuNumberEnv('GPU_PRICE_PER_HOUR', env),
+    availability: { hoursPerDay: 24, daysAvailable: [0,1,2,3,4,5,6] },
+    features: { cudaSupport: gpu.apiType==='CUDA', openCLSupport: true, rocmSupport: gpu.apiType==='ROCm', oneAPISupport: gpu.apiType==='oneAPI' },
+    capabilities: { cuda: gpu.apiType==='CUDA', opencl: true, rocm: gpu.apiType==='ROCm', oneapi: gpu.apiType==='oneAPI' },
+    performance: { benchmarkScore: 0 }
+  };
+}
+
 function detectGPU() {
   // シンプルなクロスベンダーGPU検出例
   let vendor = 'Unknown', model = 'Unknown', apiType = 'OpenCL', driverVersion = 'Unknown';
@@ -85,23 +124,7 @@ async function autoRegisterGPU() {
   }
   // schemas.gpu.register に合わせる。id はサーバーが UUID v4 を生成するため送信しない。
   // memoryGB/clockMHz/powerWatt/pricePerHour は必須 — 実値は環境変数で上書き推奨。
-  const gpuInfo = {
-    name: `${gpu.vendor} ${gpu.model}`.slice(0, 128),
-    vendor: gpu.vendor,
-    model: gpu.model.slice(0, 128),
-    apiType: gpu.apiType,
-    driverVersion: String(gpu.driverVersion).slice(0, 64),
-    os: osName,
-    arch: mapArch(arch),
-    memoryGB: Number(process.env.GPU_MEMORY_GB) || 8,
-    clockMHz: Number(process.env.GPU_CLOCK_MHZ) || 1500,
-    powerWatt: Number(process.env.GPU_POWER_WATT) || 120,
-    pricePerHour: Number(process.env.GPU_PRICE_PER_HOUR) || 0.10,
-    availability: { hoursPerDay: 24, daysAvailable: [0,1,2,3,4,5,6] },
-    features: { cudaSupport: gpu.apiType==='CUDA', openCLSupport: true, rocmSupport: gpu.apiType==='ROCm', oneAPISupport: gpu.apiType==='oneAPI' },
-    capabilities: { cuda: gpu.apiType==='CUDA', opencl: true, rocm: gpu.apiType==='ROCm', oneapi: gpu.apiType==='oneAPI' },
-    performance: { benchmarkScore: 0 }
-  };
+  const gpuInfo = buildGpuInfo(gpu, osName, arch);
   const API_URL = process.env.STRAWBERRY_API_URL || 'http://localhost:3000';
   const TOKEN = process.env.STRAWBERRY_TOKEN;
   if (!TOKEN) {
@@ -122,3 +145,4 @@ async function autoRegisterGPU() {
 if (require.main === module) {
   autoRegisterGPU();
 }
+module.exports = { _buildGpuInfo: buildGpuInfo, _resolveGpuNumberEnv: resolveGpuNumberEnv };

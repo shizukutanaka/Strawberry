@@ -63,3 +63,32 @@ describe('master-session config', () => {
     expect(masterSessionOptions.saveUninitialized).toBe(false);
   });
 });
+
+
+describe('master-session env 数値ガード', () => {
+  const MODULE = '../../../src/api/middleware/master-session';
+  const KEY = 'MASTER_SESSION_TTL_MS';
+  let saved;
+  beforeEach(() => { saved = process.env[KEY]; });
+  afterEach(() => {
+    if (saved === undefined) delete process.env[KEY];
+    else process.env[KEY] = saved;
+  });
+
+  it('表現可能な正の整数は従来どおり受理する', () => {
+    process.env[KEY] = '1800000';
+    expect(require(MODULE)._resolveMasterSessionTtlMs()).toBe(1800000);
+    process.env[KEY] = '3600000';
+    expect(require(MODULE)._resolveMasterSessionTtlMs()).toBe(3600000);
+    process.env[KEY] = '86400000';
+    expect(require(MODULE)._resolveMasterSessionTtlMs()).toBe(86400000);
+  });
+
+  it.each(['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '0', '-1', '1.5', '1e20'])(
+    '表現不能・契約外の "%s" は昇格状態を黙って無期限化せず既定 30 分へ倒す',
+    (raw) => {
+      process.env[KEY] = raw;
+      expect(require(MODULE)._resolveMasterSessionTtlMs()).toBe(30 * 60 * 1000);
+    }
+  );
+});

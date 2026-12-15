@@ -10,6 +10,23 @@ const client = require('prom-client');
 const serviceRestartCounter = new client.Counter({ name: 'service_restart_total', help: 'Total number of service auto-restarts', labelNames: ['service'] });
 const serviceDownCounter = new client.Counter({ name: 'service_down_total', help: 'Total number of detected service downs', labelNames: ['service'] });
 
+// Node の setInterval は signed 32bit ms までしか保持できず、上限超過・負値は
+// warning とともに実質 1ms へ縮退する。監視間隔を 1ms へ縮退させると
+// isHealthy/監査/通知経路がイベントループを埋め尽くすため、タイマーへ渡す値は
+// runtime の契約境界として検証する。
+const MAX_TIMER_INTERVAL_MS = 2147483647;
+function resolvePositiveMsEnv(name, def, { max } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || (max !== undefined && n > max)) {
+    const range = max !== undefined ? ` in (0, ${max}]` : '';
+    logger.warn(`Invalid ${name}="${raw}", expected positive finite number${range}; using default ${def}`);
+    return def;
+  }
+  return n;
+}
+
 // 監視対象サービスの参照を保持
 let services = {};
 function setServices(refs) {
@@ -29,7 +46,7 @@ function setServices(refs) {
 // （ローカルの逐次証跡とメトリクスには連続性が要るため）。
 //   name -> { downSince:number, lastDownAlertAt:number, lastFailAlertAt:number }
 const _serviceState = new Map();
-const RENOTIFY_MS = parseInt(process.env.SERVICE_MONITOR_RENOTIFY_MS, 10) || 5 * 60 * 1000;
+const RENOTIFY_MS = resolvePositiveMsEnv('SERVICE_MONITOR_RENOTIFY_MS', 5 * 60 * 1000);
 
 // jest.spyOn(monitor, 'notifyExternalAlert') が内部呼び出しを捕捉できるよう、
 // 呼び出し時点で module.exports を引き直す（auditLog と同じモジュール参照方式）。
@@ -190,7 +207,7 @@ function startMonitor() {
     logger.warn('[Monitor] Service monitor already running; ignoring second start');
     return;
   }
-  const interval = parseInt(process.env.SERVICE_MONITOR_INTERVAL_MS, 10) || 10000;
+  const interval = resolvePositiveMsEnv('SERVICE_MONITOR_INTERVAL_MS', 10000, { max: MAX_TIMER_INTERVAL_MS });
   // unref: テスト等でプロセス終了を妨げない
   _timer = setInterval(monitorServices, interval);
   if (_timer.unref) _timer.unref();
@@ -218,6 +235,8 @@ module.exports = {
   serviceRestartCounter,
   serviceDownCounter,
   RENOTIFY_MS,
+  _resolvePositiveMsEnv: resolvePositiveMsEnv,
+  _MAX_TIMER_INTERVAL_MS: MAX_TIMER_INTERVAL_MS,
 };
 
 // テスト用: 通知状態と再入フラグを初期化する。

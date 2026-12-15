@@ -105,4 +105,26 @@ describe('sla-tracker', () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
+
+
+  it('PORT が不正でも server 側の既定 3000 とはぐれず健康チェック URL を固定する', async () => {
+    const saved = process.env.PORT;
+    process.env.PORT = 'abc';
+    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true });
+    try {
+      await tracker.updateSLA();
+      expect(fetchSpy).toHaveBeenCalledWith('http://localhost:3000/health', expect.any(Object));
+    } finally {
+      if (saved === undefined) delete process.env.PORT;
+      else process.env.PORT = saved;
+    }
+  });
+
+  it('_resolvePort は config.js と同じ 1–65535 の整数契約を使う', () => {
+    expect(tracker._resolvePort({})).toBe(3000);
+    expect(tracker._resolvePort({ PORT: '3010' })).toBe(3010);
+    for (const raw of ['abc', 'NaN', 'Infinity', '0', '-1', '65536', '3000.5']) {
+      expect(tracker._resolvePort({ PORT: raw })).toBe(3000);
+    }
+  });
 });

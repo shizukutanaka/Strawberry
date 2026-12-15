@@ -81,3 +81,43 @@ describe('service-monitor: stopMonitor clears the interval (leak-prevention capa
     return expect(serviceMonitor.monitorServices()).resolves.toBeUndefined();
   });
 });
+
+
+describe('service-monitor env 数値ガード', () => {
+  const INTERVAL_KEY = 'SERVICE_MONITOR_INTERVAL_MS';
+  const RENOTIFY_KEY = 'SERVICE_MONITOR_RENOTIFY_MS';
+  const saved = {};
+
+  beforeEach(() => {
+    saved[INTERVAL_KEY] = process.env[INTERVAL_KEY];
+    saved[RENOTIFY_KEY] = process.env[RENOTIFY_KEY];
+  });
+  afterEach(() => {
+    for (const key of [INTERVAL_KEY, RENOTIFY_KEY]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    serviceMonitor.stopMonitor();
+    jest.restoreAllMocks();
+  });
+
+  it.each(['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '0', '-1'])(
+    'RENOTIFY/interval resolver rejects invalid positive-duration value "%s"',
+    (raw) => {
+      process.env[INTERVAL_KEY] = raw;
+      expect(serviceMonitor._resolvePositiveMsEnv(INTERVAL_KEY, 10000, { max: serviceMonitor._MAX_TIMER_INTERVAL_MS })).toBe(10000);
+    }
+  );
+
+  it('timer 上限を超える監視間隔は 1ms 暴走へ縮退せず既定 10s を使う', () => {
+    process.env[INTERVAL_KEY] = String(serviceMonitor._MAX_TIMER_INTERVAL_MS + 1);
+    const spy = jest.spyOn(global, 'setInterval');
+    serviceMonitor.startMonitor();
+    expect(spy).toHaveBeenCalledWith(expect.any(Function), 10000);
+  });
+
+  it('負の再通知間隔は毎 tick アラート化せず既定値へ倒す', () => {
+    process.env[RENOTIFY_KEY] = '-1';
+    expect(serviceMonitor._resolvePositiveMsEnv(RENOTIFY_KEY, 5 * 60 * 1000)).toBe(5 * 60 * 1000);
+  });
+});

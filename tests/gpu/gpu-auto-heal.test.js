@@ -293,7 +293,7 @@ describe('startGpuAutoHeal env wiring', () => {
       expect(h.failureThreshold).toBe(5);
     });
 
-    it.each(['abc', '-5', '1e999', '0'])(
+    it.each(['abc', '-5', '1e999', '0', '2147483648', '1000000000000'])(
       'disables auto-heal (intervalMs 0) for GPU_AUTO_HEAL_INTERVAL_MS="%s"',
       (raw) => {
         process.env.GPU_AUTO_HEAL_INTERVAL_MS = raw;
@@ -306,6 +306,20 @@ describe('startGpuAutoHeal env wiring', () => {
     it('resolves intervalMs 0 when GPU_AUTO_HEAL_INTERVAL_MS is unset', () => {
       const h = startGpuAutoHeal(makeManager(), { allowInTest: true });
       expect(h.intervalMs).toBe(0);
+    });
+
+
+
+    it('accepts the largest representable timer interval but rejects the next millisecond', () => {
+      process.env.GPU_AUTO_HEAL_INTERVAL_MS = '2147483647';
+      let h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(h.intervalMs).toBe(2147483647);
+      h.stop();
+
+      process.env.GPU_AUTO_HEAL_INTERVAL_MS = '2147483648';
+      h = startGpuAutoHeal(makeManager(), { allowInTest: true });
+      expect(h.intervalMs).toBe(0);
+      expect(h._timer).toBeNull();
     });
 
     it('warns with the variable name, value, and fallback on invalid env', () => {

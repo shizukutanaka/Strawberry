@@ -87,4 +87,23 @@ describe('slack-feedback-bot sendSlackMessage', () => {
     expect(requestSpy).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalled();
   });
+
+
+  it.each(['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '0', '-1', '2147483648', '2500x'])(
+    'タイムアウト不正値 "%s" は即時失敗へ反転させず既定 10s を使う',
+    (raw) => {
+      process.env.SLACK_WEBHOOK_URL = 'https://hooks.slack.com/services/T/B/x';
+      process.env.SLACK_WEBHOOK_TIMEOUT_MS = raw;
+      const { sendSlackMessage } = load();
+      sendSlackMessage('hello');
+      expect(fakeReq.setTimeout).toHaveBeenCalledWith(10000, expect.any(Function));
+    }
+  );
+
+  it('_resolveWebhookTimeoutMs は正の有限値と timer 上限を受理する', () => {
+    const { _resolveWebhookTimeoutMs } = load();
+    expect(_resolveWebhookTimeoutMs({})).toBe(10000);
+    expect(_resolveWebhookTimeoutMs({ SLACK_WEBHOOK_TIMEOUT_MS: '2500' })).toBe(2500);
+    expect(_resolveWebhookTimeoutMs({ SLACK_WEBHOOK_TIMEOUT_MS: '2147483647' })).toBe(2147483647);
+  });
 });

@@ -100,9 +100,27 @@ function reapUsageSessions() {
 //    （lastLenderHeartbeat が truthy）。一度も届いていない注文は、箱が落ちたのか
 //    エージェント未導入なのか判別できないため触らず、既存の最大時間タイムアウトに委ねる。
 //  - 実提供率は実利用秒（session.getUsageSeconds()）ベースで記録する。
-const SLA_PROVIDER_TIMEOUT_MS = Math.max(
+//
+// env 数値検証は gpu-auto-heal.js / resolvePositiveIntEnv と同流儀:
+// 非数値・非有限・0以下は警告して既定値へフォールバックし、正の値は従来どおり
+// 下限へクランプする。Infinity を Math.max へ通すと SLA 判定は常に未満となり
+// 「箱が落ちた」自動終了が黙って無効化される。
+// ここではモジュール初期化順（logger の import より前）のため lazy require する。
+function resolvePositiveMsEnv(name, def, min) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    const { logger: envLogger } = require('../../../utils/logger');
+    envLogger.warn(`Invalid ${name}="${raw}", expected positive finite number; using default ${def}`);
+    return def;
+  }
+  return Math.max(min, n);
+}
+const SLA_PROVIDER_TIMEOUT_MS = resolvePositiveMsEnv(
+  'SLA_PROVIDER_HEARTBEAT_TIMEOUT_MS',
+  5 * 60 * 1000,
   30000,
-  Number(process.env.SLA_PROVIDER_HEARTBEAT_TIMEOUT_MS) || 5 * 60 * 1000,
 );
 function sweepHeartbeatSlaBreaches(nowMs = Date.now()) {
   const OrderRepo = require('../../../db/json/OrderRepository');
@@ -455,7 +473,7 @@ router.post('/:id/heartbeat',
     }
     // ハートビート頻度制限: 同一 (orderId, userId) で MIN_INTERVAL_MS 未満は 429 を返す。
     // 制限なしだと毎秒数千リクエストで Node.js イベントループが枯渇する（認証済みユーザーによる DoS）。
-    const HB_MIN_MS = Math.max(1000, Number(process.env.HEARTBEAT_MIN_INTERVAL_MS) || 10000);
+    const HB_MIN_MS = resolvePositiveMsEnv('HEARTBEAT_MIN_INTERVAL_MS', 10000, 1000);
     const hbKey = `${orderId}:${req.user.id}`;
     const lastHb = heartbeatTimestamps.get(hbKey) || 0;
     const nowMs = Date.now();
@@ -1664,4 +1682,5 @@ module.exports._sweepHeartbeatSlaBreaches = sweepHeartbeatSlaBreaches;
 module.exports._OrderUsageSession = OrderUsageSession;
 module.exports._checkOrderCreateRateLimit = _checkOrderCreateRateLimit;
 module.exports._resolvePositiveIntEnv = resolvePositiveIntEnv;
+module.exports._resolvePositiveMsEnv = resolvePositiveMsEnv;
 module.exports._resolveRateEnv = resolveRateEnv;

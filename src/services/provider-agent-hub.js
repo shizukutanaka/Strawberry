@@ -18,9 +18,20 @@ const { acceptUpgrade } = require('./ws-rfc6455');
 
 const AGENT_PATH_SUFFIX = '/agent/connect';
 
+// Node の setTimeout/setInterval は signed 32bit ms までしか保持できず、
+// 上限超過は warning とともに実質 1ms へ縮退する。有限・正というだけでは
+// 1e12 のような値が「即時タイムアウト/1ms ping 暴走」へ化けるため、
+// runtime が表現できる上限までを契約範囲として検証する。
+const MAX_TIMER_MS = 2147483647;
 function envInt(name, fallback) {
-  const n = Number(process.env[name]);
-  return process.env[name] !== undefined && Number.isFinite(n) && n > 0 ? n : fallback;
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_TIMER_MS) {
+    logger.warn(`Invalid ${name}="${raw}", expected positive finite number in (0, ${MAX_TIMER_MS}]; using default ${fallback}`);
+    return fallback;
+  }
+  return n;
 }
 
 // jwt-auth ミドルウェアと同じ検証手順（HTTP レスポンスではなく boolean で返す）。
@@ -246,4 +257,4 @@ class ProviderAgentHub {
 // プロセス内シングルトン（サーバと virtual-gpu-manager が同じレジストリを見る）。
 const hub = new ProviderAgentHub();
 
-module.exports = { ProviderAgentHub, hub, authenticateAgentRequest };
+module.exports = { ProviderAgentHub, hub, authenticateAgentRequest, _envInt: envInt, _MAX_TIMER_MS: MAX_TIMER_MS };

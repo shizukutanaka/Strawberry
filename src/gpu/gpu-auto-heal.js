@@ -164,15 +164,17 @@ function _resolveFailureThresholdEnv() {
 }
 
 // interval は未設定・空文字なら 0（opt-in しない）。設定されていれば
-// 正の有限数値のみ採用。NaN は無言で起動しない失敗、Infinity は setInterval
-// Overflow で実質 1ms 暴走になるため、不正値は警告して 0（起動しない）へ倒す。
+// Node の setInterval が表現できる正の有限数値のみ採用。NaN は無言で起動しない失敗、
+// Infinity・signed 32bit 上限超過・負値は setInterval が実質 1ms へ縮退し、
+// 破壊的な修復プローブを暴走させるため、不正値は警告して 0（起動しない）へ倒す。
 // ms 単位で小数を禁じる根拠はないため整数は要求しない。
+const MAX_TIMER_INTERVAL_MS = 2147483647;
 function _resolveIntervalMsEnv() {
   const raw = process.env.GPU_AUTO_HEAL_INTERVAL_MS;
   if (raw === undefined || raw === '') return 0;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) {
-    logger.warn(`Invalid GPU_AUTO_HEAL_INTERVAL_MS="${raw}", expected positive finite number; auto-heal disabled`);
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_TIMER_INTERVAL_MS) {
+    logger.warn(`Invalid GPU_AUTO_HEAL_INTERVAL_MS="${raw}", expected positive finite number in (0, ${MAX_TIMER_INTERVAL_MS}]; auto-heal disabled`);
     return 0;
   }
   return n;
@@ -193,4 +195,4 @@ function startGpuAutoHeal(vgpuManager, { gpuRepository, intervalMs, failureThres
   return healer;
 }
 
-module.exports = { GpuAutoHealer, startGpuAutoHeal, _resolveIntervalMsEnv, _resolveFailureThresholdEnv };
+module.exports = { GpuAutoHealer, startGpuAutoHeal, _resolveIntervalMsEnv, _resolveFailureThresholdEnv, _MAX_TIMER_INTERVAL_MS: MAX_TIMER_INTERVAL_MS };

@@ -25,6 +25,13 @@ describe('backup-scheduler: resolveIntervalMs', () => {
     expect(resolveIntervalMs({ BACKUP_INTERVAL_HOURS: '24' })).toBe(86400000);
     expect(resolveIntervalMs({ BACKUP_INTERVAL_HOURS: '0.5' })).toBe(1800000);
   });
+
+  it('returns 0 when hour-to-ms conversion overflows the Node timer range', () => {
+    expect(resolveIntervalMs({ BACKUP_INTERVAL_HOURS: '1e300' })).toBe(0);
+    expect(resolveIntervalMs({ BACKUP_INTERVAL_HOURS: '597' })).toBe(0);
+    expect(resolveIntervalMs({ BACKUP_INTERVAL_HOURS: '596' })).toBe(596 * 3600e3);
+  });
+
 });
 
 describe('backup-scheduler: startBackupScheduler', () => {

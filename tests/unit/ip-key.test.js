@@ -57,7 +57,7 @@ describe('rawClientIp — TRUST_PROXY hop セマンティクス', () => {
     expect(rawClientIp(req())).toBe('1.2.3.4');
   });
 
-  test.each([['true'], ['yes'], ['0'], ['-1'], ['abc']])(
+  test.each([['true'], ['yes'], ['0'], ['-1'], ['abc'], ['1abc'], ['1.5'], ['Infinity']])(
     'TRUST_PROXY=%s（非整数/非正値）は信頼しない — XFF 左端偽装で全バイパスされるため',
     (v) => {
       process.env.TRUST_PROXY = v;

@@ -80,4 +80,29 @@ describe('line-notify sendLineNotification', () => {
     expect(logged).toContain('timeout of 10000ms exceeded');
     expect(logged).not.toContain('SECRET_LINE_TOKEN');
   });
+
+
+  it.each(['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '0', '-1', '2147483648', '3000x'])(
+    'タイムアウト不正値 "%s" は即時失敗へ反転させず既定 10s を使う',
+    async (raw) => {
+      process.env.LINE_TOKEN = 't';
+      process.env.LINE_NOTIFY_TIMEOUT_MS = raw;
+      const { sendLineNotification, axiosMock } = load();
+      await sendLineNotification('down', {});
+      expect(axiosMock.post).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ timeout: 10000 })
+      );
+    }
+  );
+
+  it('_resolveNotifyTimeoutMs は正の有限値と timer 上限を受理する', async () => {
+    const mod = load();
+    expect(mod.sendLineNotification).toBeDefined();
+    const { _resolveNotifyTimeoutMs } = require('../../scripts/line-notify');
+    expect(_resolveNotifyTimeoutMs({})).toBe(10000);
+    expect(_resolveNotifyTimeoutMs({ LINE_NOTIFY_TIMEOUT_MS: '3000' })).toBe(3000);
+    expect(_resolveNotifyTimeoutMs({ LINE_NOTIFY_TIMEOUT_MS: '2147483647' })).toBe(2147483647);
+  });
 });

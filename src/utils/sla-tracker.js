@@ -11,6 +11,22 @@ const SLA_PATH = path.join(resolveDataDir(), 'sla.json');
 const CHECK_INTERVAL = 60 * 1000; // 1分
 const HEALTH_TIMEOUT_MS = 5_000; // /health 応答待ちの上限
 
+
+// PORT は server 起動側の config.js では 1–65535 の整数だけが受理される。
+// ここで生文字列を URL へ埋めると、PORT=abc のとき server は既定 3000 で
+// 起動しているのに死活監視だけ不正 URL へ向かい、稼働率が恒久的に down 集計へ
+// 固定される。同じ契約で検証し、不正値は警告して既定ポートへ倒す。
+function resolvePort(env = process.env) {
+  const raw = env.PORT;
+  if (raw === undefined || raw === '') return 3000;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    logger.warn(`Invalid PORT="${raw}", expected integer in [1, 65535]; using default 3000 for SLA health checks`);
+    return 3000;
+  }
+  return n;
+}
+
 let _timer = null;
 let _running = false; // updateSLA の重複実行防止（load→save の RMW 競合回避）
 
@@ -50,7 +66,7 @@ async function checkAlive() {
   // fetch にタイムアウトが無いと応答しないサーバーで updateSLA が永遠に滞留し、
   // 以後の周期が全て再入ガードで空回りする。
   try {
-    const port = process.env.PORT || 3000;
+    const port = resolvePort();
     const res = await fetch(`http://localhost:${port}/health`, {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
     });
@@ -115,4 +131,4 @@ function stopSLATracker() {
   }
 }
 
-module.exports = { startSLATracker, stopSLATracker, getSLAStats, updateSLA, normalizeSLA };
+module.exports = { startSLATracker, stopSLATracker, getSLAStats, updateSLA, normalizeSLA, _resolvePort: resolvePort };

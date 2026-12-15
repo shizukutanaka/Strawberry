@@ -40,7 +40,13 @@ function normalizeIpKey(ip) {
 //   左端（完全に攻撃者制御）が req.ip になり、送信元 IP を偽装してバイパスできてしまう。
 // 整数 hop 数のときのみ req.ip（プロキシ解決済み）を信頼し、それ以外は実 TCP ピアを使う。
 function rawClientIp(req) {
-  const hopCount = parseInt(process.env.TRUST_PROXY, 10);
+  // parseInt 単独では '1abc' を 1 として受理し、綴りミスが XFF 信頼へ fail-open
+  // する。数字だけの完全一致を確認してから parseInt へ渡し、不正形は実ピア側へ
+  // fail-closed する。
+  const rawTrustProxy = process.env.TRUST_PROXY;
+  const hopCount = typeof rawTrustProxy === 'string' && /^\d+$/.test(rawTrustProxy.trim())
+    ? parseInt(process.env.TRUST_PROXY, 10)
+    : NaN;
   if (Number.isInteger(hopCount) && hopCount > 0) {
     return req.ip || req.socket.remoteAddress || 'unknown';
   }

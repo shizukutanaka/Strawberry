@@ -12,7 +12,20 @@ const REPORT_PREFIX = 'checklist-kpi-report';
 const REPORT_SUFFIX = '.md';
 const STATE_FILE = process.env.KPI_STATE_FILE
   || path.join(__dirname, '../data/kpi-trend-state.json');
-const THRESHOLD = Number(process.env.KPI_ALERT_THRESHOLD) || 0.2; // 20%変動でアラート
+// 閾値は正の有限数のみ採用する。負値は Math.abs(ratio) >= threshold を恒真にして
+// 変動ゼロでも毎回アラート化し、Infinity は逆に全てのアラートを黙って無効化する。
+const DEFAULT_THRESHOLD = 0.2;
+function resolveThreshold(env = process.env) {
+  const raw = env.KPI_ALERT_THRESHOLD;
+  if (raw === undefined || raw === '') return DEFAULT_THRESHOLD;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    console.warn(`[alert-kpi-trend] Invalid KPI_ALERT_THRESHOLD="${raw}", expected positive finite number; using default ${DEFAULT_THRESHOLD}`);
+    return DEFAULT_THRESHOLD;
+  }
+  return n;
+}
+const THRESHOLD = resolveThreshold(); // 20%変動でアラート
 
 // 最新の KPI レポート（日付付き履歴があれば名前順の最新、無ければ単一ファイル）を返す。
 function getLatestReport() {
@@ -95,4 +108,4 @@ if (require.main === module) {
   alertKPITrend();
 }
 
-module.exports = { alertKPITrend };
+module.exports = { alertKPITrend, _resolveThreshold: resolveThreshold };

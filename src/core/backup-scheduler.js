@@ -18,16 +18,22 @@ const { registerDaemon, unregisterDaemon } = require('../utils/daemon-registry')
 // 起動中タイマーの共有ハンドル（stopBackupScheduler / 二重 start ガード用）
 let _timer = null;
 
+// Node の setInterval は signed 32bit ms までしか保持できず、上限超過は
+// warning とともに実質 1ms へ縮退する。時間→ms 換算で Infinity 化する
+// 巨大値も同じ暴走へ倒れるため、タイマーへ渡す境界で検証する。
+const MAX_TIMER_INTERVAL_MS = 2147483647;
+
 // BACKUP_INTERVAL_HOURS の解釈。0/未設定/不正値は「無効」を返す。
 function resolveIntervalMs(env) {
   const raw = env.BACKUP_INTERVAL_HOURS;
   if (raw === undefined || raw === null || raw === '') return 0;
   const hours = Number(raw);
-  if (!Number.isFinite(hours) || hours <= 0) {
-    logger.warn(`backup-scheduler: invalid BACKUP_INTERVAL_HOURS="${raw}" — disabled`);
+  const ms = Number.isFinite(hours) && hours > 0 ? Math.round(hours * 3600e3) : 0;
+  if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_TIMER_INTERVAL_MS) {
+    logger.warn(`backup-scheduler: invalid BACKUP_INTERVAL_HOURS="${raw}", expected positive hours within the timer range — disabled`);
     return 0;
   }
-  return Math.round(hours * 3600e3);
+  return ms;
 }
 
 // 定期バックアップを開始する。返り値はタイマー（無効時・依存不足時は null）。
@@ -94,4 +100,4 @@ function stopBackupScheduler() {
   }
 }
 
-module.exports = { startBackupScheduler, stopBackupScheduler, resolveIntervalMs };
+module.exports = { startBackupScheduler, stopBackupScheduler, resolveIntervalMs, _MAX_TIMER_INTERVAL_MS: MAX_TIMER_INTERVAL_MS };

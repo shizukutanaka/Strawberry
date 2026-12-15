@@ -6,8 +6,20 @@ const SLACK_WEBHOOK_URL = process.env.SLACK_WEBHOOK_URL; // .envに設定
 // Slack エンドポイントが応答しなくなった場合に呼出プロセスが永久滞留しないよう
 // 明示的タイムアウトを付与する（outbound 呼出のタイムアウト方針と同型）。
 // ops スクリプト共有経路（gpu-failure-monitor / alert-* 等）のため env で調整可能にする。
-const _timeoutEnv = parseInt(process.env.SLACK_WEBHOOK_TIMEOUT_MS || '', 10);
-const WEBHOOK_TIMEOUT_MS = Number.isFinite(_timeoutEnv) && _timeoutEnv > 0 ? _timeoutEnv : 10000;
+const MAX_TIMER_INTERVAL_MS = 2147483647;
+function resolveWebhookTimeoutMs(env = process.env) {
+  const raw = env.SLACK_WEBHOOK_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 10000;
+  const n = Number(raw);
+  // Node 側のタイマーは signed 32bit ms まで。上限超過は即時 timeout へ縮退し、
+  // 通知が常に送れないため黙って受理しない。parseInt の部分一致（'2500x'）も拒否する。
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_TIMER_INTERVAL_MS) {
+    console.warn(`[slack-feedback-bot] Invalid SLACK_WEBHOOK_TIMEOUT_MS="${raw}", expected positive finite number in (0, ${MAX_TIMER_INTERVAL_MS}]; using default 10000`);
+    return 10000;
+  }
+  return n;
+}
+const WEBHOOK_TIMEOUT_MS = resolveWebhookTimeoutMs();
 
 function sendSlackMessage(text) {
   if (!SLACK_WEBHOOK_URL) {
@@ -51,4 +63,4 @@ function sendSlackMessage(text) {
   req.end();
 }
 
-module.exports = { sendSlackMessage };
+module.exports = { sendSlackMessage, _resolveWebhookTimeoutMs: resolveWebhookTimeoutMs };

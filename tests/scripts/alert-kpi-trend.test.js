@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.KPI_REPORT_DIR;
   delete process.env.KPI_STATE_FILE;
+  delete process.env.KPI_ALERT_THRESHOLD;
 });
 
 describe('alert-kpi-trend', () => {
@@ -75,6 +76,40 @@ describe('alert-kpi-trend', () => {
     const r = m.alertKPITrend();
     expect(r.alerted).toBe(false);
     expect(SENT).toHaveLength(0);
+  });
+
+
+
+  it('KPI_ALERT_THRESHOLD が負値でも変動ゼロを恒真アラート化せず既定 20% へ倒す', () => {
+    process.env.KPI_ALERT_THRESHOLD = '-0.1';
+    writeReport(reportDir, 'checklist-kpi-report.md', { todo: 10 });
+    let m = loadModule();
+    m.alertKPITrend(); // baseline
+    m = loadModule();
+    const r = m.alertKPITrend(); // unchanged — negative threshold would otherwise alert
+    expect(r.alerted).toBe(false);
+    expect(SENT).toHaveLength(0);
+  });
+
+  it('KPI_ALERT_THRESHOLD=Infinity はアラートを黙って無効化せず既定 20% へ倒す', () => {
+    process.env.KPI_ALERT_THRESHOLD = 'Infinity';
+    writeReport(reportDir, 'checklist-kpi-report.md', { todo: 3 });
+    let m = loadModule();
+    m.alertKPITrend();
+    writeReport(reportDir, 'checklist-kpi-report.md', { todo: 10 });
+    m = loadModule();
+    const r = m.alertKPITrend();
+    expect(r.alerted).toBe(true);
+    expect(SENT).toHaveLength(1);
+  });
+
+  it('_resolveThreshold は正の有限数のみ受理する', () => {
+    const { _resolveThreshold } = loadModule();
+    expect(_resolveThreshold({})).toBe(0.2);
+    expect(_resolveThreshold({ KPI_ALERT_THRESHOLD: '0.5' })).toBe(0.5);
+    for (const raw of ['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '0', '-0.1']) {
+      expect(_resolveThreshold({ KPI_ALERT_THRESHOLD: raw })).toBe(0.2);
+    }
   });
 
   it('状態ファイルが破損していても基準値を取り直して継続する', () => {

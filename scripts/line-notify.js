@@ -3,9 +3,20 @@
 const axios = require('axios');
 
 // 応答しない notify-api.line.me で監視プロセスが滞留しないようタイムアウトを付与。
-const LINE_TIMEOUT_MS = parseInt(process.env.LINE_NOTIFY_TIMEOUT_MS || '', 10);
-const NOTIFY_TIMEOUT_MS = Number.isFinite(LINE_TIMEOUT_MS) && LINE_TIMEOUT_MS > 0
-  ? LINE_TIMEOUT_MS : 10000;
+const MAX_TIMER_INTERVAL_MS = 2147483647;
+function resolveNotifyTimeoutMs(env = process.env) {
+  const raw = env.LINE_NOTIFY_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 10000;
+  const n = Number(raw);
+  // axios の timeout は内部で setTimeout へ渡される。signed 32bit 上限超過は
+  // 1ms 縮退で即時失敗へ反転するため、黙って受理しない。parseInt の部分一致も拒否する。
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_TIMER_INTERVAL_MS) {
+    console.warn(`[LINE Notify] Invalid LINE_NOTIFY_TIMEOUT_MS="${raw}", expected positive finite number in (0, ${MAX_TIMER_INTERVAL_MS}]; using default 10000`);
+    return 10000;
+  }
+  return n;
+}
+const NOTIFY_TIMEOUT_MS = resolveNotifyTimeoutMs();
 
 async function sendLineNotification(event, data) {
   if (!process.env.LINE_TOKEN) return;
@@ -28,4 +39,4 @@ async function sendLineNotification(event, data) {
   }
 }
 
-module.exports = { sendLineNotification };
+module.exports = { sendLineNotification, _resolveNotifyTimeoutMs: resolveNotifyTimeoutMs };

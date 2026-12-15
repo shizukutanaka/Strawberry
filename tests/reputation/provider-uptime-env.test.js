@@ -15,8 +15,10 @@ const ENV_KEYS = [
   'UPTIME_FLUSH_INTERVAL_MS',
   'UPTIME_GAP_THRESHOLD_MS',
   'UPTIME_MIN_BEATS',
+  'UPTIME_BREACH_PENALTY',
   'TEST_UPTIME_ENV_MS',
   'TEST_UPTIME_ENV_COUNT',
+  'TEST_UPTIME_ENV_RATE',
 ];
 
 function restoreEnv() {
@@ -41,6 +43,19 @@ function loadFreshWithEnv(key, value) {
 function deleteUptime(providerId) {
   const rec = UptimeRepository.getByProviderId(providerId);
   if (rec) UptimeRepository.delete(rec.id);
+}
+
+function singleBreachScore(fresh, label) {
+  const pid = `${label}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  fresh._resetVolatileState();
+  try {
+    fresh.recordProviderHeartbeat(pid, `${label}-order`, 1000);
+    fresh.recordSlaBreach(pid, 2000);
+    return fresh.getReliability(pid).score;
+  } finally {
+    fresh._resetVolatileState();
+    deleteUptime(pid);
+  }
 }
 
 describe('provider-uptime env 数値ガード', () => {
@@ -86,6 +101,26 @@ describe('provider-uptime env 数値ガード', () => {
       expect(providerUptime._resolvePositiveIntEnv('TEST_UPTIME_ENV_COUNT', 20)).toBe(20);
     }
   });
+
+  it('unit-interval env: 未設定・空文字は既定値、0・1・小数は契約どおり受理する', () => {
+    expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(0.2);
+    process.env.TEST_UPTIME_ENV_RATE = '';
+    expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(0.2);
+    process.env.TEST_UPTIME_ENV_RATE = '0';
+    expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(0);
+    process.env.TEST_UPTIME_ENV_RATE = '0.35';
+    expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(0.35);
+    process.env.TEST_UPTIME_ENV_RATE = '1';
+    expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(1);
+  });
+
+  it.each(['abc', 'NaN', 'Infinity', '-Infinity', '1e999', '-0.1', '-1', '1.1', '2'])(
+    'unit-interval env: 契約外の "%s" は既定値へフォールバックする',
+    (raw) => {
+      process.env.TEST_UPTIME_ENV_RATE = raw;
+      expect(providerUptime._resolveUnitIntervalEnv('TEST_UPTIME_ENV_RATE', 0.2)).toBe(0.2);
+    }
+  );
 
   it('不正値の warning に変数名・生値・既定値を含める', () => {
     process.env.TEST_UPTIME_ENV_MS = 'Infinity';
@@ -134,5 +169,18 @@ describe('provider-uptime env 数値ガード', () => {
       fresh._resetVolatileState();
       deleteUptime(pid);
     }
+  });
+
+  it('UPTIME_BREACH_PENALTY=-1 は減点を 0 化せず、warning つきで既定 0.2 を使う', () => {
+    const fresh = loadFreshWithEnv('UPTIME_BREACH_PENALTY', '-1');
+    expect(singleBreachScore(fresh, 'env-breach-negative')).toBe(0.8);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('UPTIME_BREACH_PENALTY="-1"'));
+  });
+
+  it('UPTIME_BREACH_PENALTY=0 は公開済み [0,1] 契約どおり減点なしの明示設定として受理する', () => {
+    logger.warn.mockClear();
+    const fresh = loadFreshWithEnv('UPTIME_BREACH_PENALTY', '0');
+    expect(singleBreachScore(fresh, 'env-breach-zero')).toBe(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('UPTIME_BREACH_PENALTY'));
   });
 });

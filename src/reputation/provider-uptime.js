@@ -52,6 +52,20 @@ function resolvePositiveIntEnv(name, def) {
   return n;
 }
 
+// 率系 env は公開ドキュメントどおり [0, 1] のみ採用する。0 は有効な明示設定
+// （例: SLA 違反ペナルティを掛けない）なので正数系 env と違って拒否しない。
+// 負値を 0 へ黙ってクランプすると、設定誤りが減点無効化へ化けるため既定値へ倒す。
+function resolveUnitIntervalEnv(name, def) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 1) {
+    logger.warn(`Invalid ${name}="${raw}", expected finite number in [0, 1]; using default ${def}`);
+    return def;
+  }
+  return n;
+}
+
 // ハートビートは最頻パスのため、1ビート毎に uptime.json を読み書き（getByProviderId
 // の load + create/update の load+write = 計3回の全量 I/O）すると増幅する。
 // そこで差分をプロセス内の pending に溜め、UPTIME_FLUSH_INTERVAL_MS ごとに一括で
@@ -153,7 +167,7 @@ const MIN_BEATS_FOR_SCORE = resolvePositiveIntEnv('UPTIME_MIN_BEATS', 20);
 // SLA 違反（レンタル中にプロバイダーのハートビートが途絶＝実質ダウン）1 件あたりの
 // スコア減点。散発的な gap（一時的な送信ブレ）より重く扱う: 「箱が落ちた」は
 // マーケットで最も重大な信頼性事故のため、数回で大きくスコアを毀損させる。
-const BREACH_PENALTY = Math.min(1, Math.max(0, Number(process.env.UPTIME_BREACH_PENALTY) || 0.2));
+const BREACH_PENALTY = resolveUnitIntervalEnv('UPTIME_BREACH_PENALTY', 0.2);
 
 // 直近のプロバイダーハートビート時刻（orderId 単位, ms）。切断イベント判定にのみ使う
 // 揮発状態で、永続的な集計値は uptime.json 側に持つ。再起動で消えても、
@@ -312,5 +326,6 @@ module.exports = {
   _resetVolatileState,
   _resolvePositiveMsEnv: resolvePositiveMsEnv,
   _resolvePositiveIntEnv: resolvePositiveIntEnv,
+  _resolveUnitIntervalEnv: resolveUnitIntervalEnv,
   _MAX_TIMER_INTERVAL_MS: MAX_TIMER_INTERVAL_MS,
 };

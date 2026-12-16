@@ -130,11 +130,17 @@ describe('provider-uptime env 数値ガード', () => {
   });
 
   it.each([
-    ['UPTIME_FLUSH_INTERVAL_MS', 'FLUSH_INTERVAL_MS', 30000],
-    ['UPTIME_GAP_THRESHOLD_MS', 'GAP_THRESHOLD_MS', 60000],
-    ['UPTIME_MIN_BEATS', 'MIN_BEATS_FOR_SCORE', 20],
-  ])('モジュール配線: %s=Infinity は %s を既定値 %i へ倒す', (envKey, exportKey, fallback) => {
-    const fresh = loadFreshWithEnv(envKey, 'Infinity');
+    ['UPTIME_FLUSH_INTERVAL_MS', 'Infinity', 'FLUSH_INTERVAL_MS', 30000],
+    ['UPTIME_FLUSH_INTERVAL_MS', 'NaN', 'FLUSH_INTERVAL_MS', 30000],
+    ['UPTIME_FLUSH_INTERVAL_MS', '-1', 'FLUSH_INTERVAL_MS', 30000],
+    ['UPTIME_GAP_THRESHOLD_MS', 'Infinity', 'GAP_THRESHOLD_MS', 60000],
+    ['UPTIME_GAP_THRESHOLD_MS', 'NaN', 'GAP_THRESHOLD_MS', 60000],
+    ['UPTIME_GAP_THRESHOLD_MS', '-1', 'GAP_THRESHOLD_MS', 60000],
+    ['UPTIME_MIN_BEATS', 'Infinity', 'MIN_BEATS_FOR_SCORE', 20],
+    ['UPTIME_MIN_BEATS', 'NaN', 'MIN_BEATS_FOR_SCORE', 20],
+    ['UPTIME_MIN_BEATS', '-1', 'MIN_BEATS_FOR_SCORE', 20],
+  ])('モジュール配線: %s=%s は %s を既定値 %i へ倒す', (envKey, raw, exportKey, fallback) => {
+    const fresh = loadFreshWithEnv(envKey, raw);
     expect(fresh[exportKey]).toBe(fallback);
   });
 

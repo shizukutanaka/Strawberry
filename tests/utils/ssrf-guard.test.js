@@ -119,6 +119,19 @@ describe('isPrivateIp', () => {
     }
   });
 
+  it('does not let an ISATAP marker widen a blocked prefix', () => {
+    // The 0000:5efe marker can appear under any prefix; a registry-blocked
+    // prefix stays blocked even when the embedded IPv4 looks public.
+    for (const ip of [
+      'fe80::5efe:808:808', 'fc00::5efe:808:808', 'fd00::5efe:808:808',
+      'ff02::5efe:808:808', 'fec0::5efe:808:808', '100::5efe:808:808',
+      '3fff::5efe:808:808', '5f00::5efe:808:808', '2001:db8::5efe:808:808',
+      '2001:2::5efe:808:808', '64:ff9b:1::5efe:808:808',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(true);
+    }
+  });
+
   it('blocks malformed / non-IP input defensively', () => {
     expect(isPrivateIp('')).toBe(true);
     expect(isPrivateIp('not-an-ip')).toBe(true);

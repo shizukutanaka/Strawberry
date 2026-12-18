@@ -8,6 +8,7 @@ const { sendNotification, NotifyType } = require('./notifier');
 const { logger } = require('./logger');
 const { appendAuditLog } = require('./audit-log');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { isPlainObject, validateArrayOfObjects } = require('../db/json/json-shape');
 
 // バックアップ対象ファイルリスト（実データは data/ に格納）
 const DATA_DIR = resolveDataDir();
@@ -33,6 +34,33 @@ const TARGET_FILES = [
   'bids.json',
   'sandbox-apikeys.json',
 ];
+
+const ARRAY_OF_OBJECTS_FILES = new Set([
+  'orders.json',
+  'gpus.json',
+  'users.json',
+  'reputations.json',
+  'watches.json',
+  'uptime.json',
+  'verifications.json',
+  'sandbox-apikeys.json',
+]);
+
+const OBJECT_FILES = new Set([
+  'revoked-tokens.json',
+  'notification-settings.json',
+  'sla.json',
+]);
+
+function validateBackupShape(fileName, parsed) {
+  if (ARRAY_OF_OBJECTS_FILES.has(fileName)) {
+    validateArrayOfObjects(parsed);
+    return;
+  }
+  if (OBJECT_FILES.has(fileName) && !isPlainObject(parsed)) {
+    throw new Error('parsed JSON is not a plain object');
+  }
+}
 
 // 実行時は data/ 直下の *.json をすべて対象化（新規ファイルの列挙漏れ対策）。
 // data/ 内の .bak・一時ファイルは対象外（.json 拡張のみ）。
@@ -73,7 +101,7 @@ function restoreFromLatestBackup(filePath) {
   for (const name of backups) {
     const src = path.join(BACKUP_DIR, name);
     try {
-      JSON.parse(fs.readFileSync(src, 'utf8'));
+      validateBackupShape(base, JSON.parse(fs.readFileSync(src, 'utf8')));
     } catch (e) {
       logger.warn('バックアップ世代が破損のためスキップ', { file: name, error: e.message });
       continue;

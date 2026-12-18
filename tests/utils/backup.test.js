@@ -94,6 +94,71 @@ describe('backup.js: ローカル世代バックアップ', () => {
     expect(JSON.parse(fs.readFileSync(target))).toEqual([{ id: 'old-good' }]);
   });
 
+  test('array 契約ファイルで object root の世代をスキップし旧世代から復元する', () => {
+    const target = path.join(path.dirname(tmpFile), 'gpus.json');
+    const base = path.basename(target);
+    const names = [
+      `${base}.bak-20990101000001`,
+      `${base}.bak-20990101000002`,
+    ];
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, names[0]), JSON.stringify([{ id: 'old-good' }]));
+    fs.writeFileSync(path.join(BACKUP_DIR, names[1]), '{"not":"an array"}');
+    createdBackups.push(...names);
+
+    fs.writeFileSync(target, 'corrupted{');
+    expect(backup.restoreFromLatestBackup(target)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(target))).toEqual([{ id: 'old-good' }]);
+  });
+
+  test('array 契約ファイルで非 object 要素を含む世代をスキップする', () => {
+    const target = path.join(path.dirname(tmpFile), 'users.json');
+    const base = path.basename(target);
+    const names = [
+      `${base}.bak-20990101000001`,
+      `${base}.bak-20990101000002`,
+    ];
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, names[0]), JSON.stringify([{ id: 'old-good' }]));
+    fs.writeFileSync(path.join(BACKUP_DIR, names[1]), JSON.stringify([{ id: 'newer' }, null]));
+    createdBackups.push(...names);
+
+    fs.writeFileSync(target, 'corrupted{');
+    expect(backup.restoreFromLatestBackup(target)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(target))).toEqual([{ id: 'old-good' }]);
+  });
+
+  test('object 契約ファイルで array root の世代をスキップし旧世代から復元する', () => {
+    const target = path.join(path.dirname(tmpFile), 'notification-settings.json');
+    const base = path.basename(target);
+    const names = [
+      `${base}.bak-20990101000001`,
+      `${base}.bak-20990101000002`,
+    ];
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, names[0]), JSON.stringify({ user1: { email: 'u@example.com' } }));
+    fs.writeFileSync(path.join(BACKUP_DIR, names[1]), '[]');
+    createdBackups.push(...names);
+
+    fs.writeFileSync(target, 'corrupted{');
+    expect(backup.restoreFromLatestBackup(target)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(target))).toEqual({ user1: { email: 'u@example.com' } });
+  });
+
+  test('shape の合わない世代だけでは false を返し対象ファイルを変更しない', () => {
+    const target = path.join(path.dirname(tmpFile), 'sla.json');
+    const base = path.basename(target);
+    const names = [`${base}.bak-20990101000003`, `${base}.bak-20990101000004`];
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, names[0]), '[]');
+    fs.writeFileSync(path.join(BACKUP_DIR, names[1]), '"not an object"');
+    createdBackups.push(...names);
+
+    fs.writeFileSync(target, 'still-corrupt{');
+    expect(backup.restoreFromLatestBackup(target)).toBe(false);
+    expect(fs.readFileSync(target, 'utf8')).toBe('still-corrupt{');
+  });
+
   test('全世代が破損している場合は false を返し対象ファイルを変更しない', () => {
     const target = path.join(path.dirname(tmpFile), 'vdc-test2.json');
     const base = path.basename(target);

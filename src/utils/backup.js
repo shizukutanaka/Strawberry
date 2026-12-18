@@ -9,6 +9,7 @@ const { logger } = require('./logger');
 const { appendAuditLog } = require('./audit-log');
 const { resolveDataDir } = require('../db/json/data-dir');
 const { isPlainObject, validateArrayOfObjects } = require('../db/json/json-shape');
+const { mkdirPersistedDirSync, copyPersistedFileSync } = require('../db/json/file-permissions');
 
 // バックアップ対象ファイルリスト（実データは data/ に格納）
 const DATA_DIR = resolveDataDir();
@@ -76,13 +77,13 @@ function _targetFiles() {
 // 世代付きローカル自動バックアップ（専用 BACKUP_DIR に書き込む）
 function backupLocalWithGeneration(filePath) {
   if (!fs.existsSync(filePath)) return;
-  try { fs.mkdirSync(BACKUP_DIR, { recursive: true }); } catch (_) {}
+  try { mkdirPersistedDirSync(BACKUP_DIR); } catch (_) {}
   const base = path.basename(filePath);
   const now = new Date();
   const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 15);
   const backupName = `${base}.bak-${stamp}`;
   const backupPath = path.join(BACKUP_DIR, backupName);
-  fs.copyFileSync(filePath, backupPath);
+  copyPersistedFileSync(filePath, backupPath);
   // 古いバックアップを一定数だけ残す（例: 10世代）
   const backups = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith(base + '.bak-')).sort().reverse();
   for (let i = 10; i < backups.length; i++) {
@@ -107,7 +108,7 @@ function restoreFromLatestBackup(filePath) {
       continue;
     }
     try {
-      fs.copyFileSync(src, filePath);
+      copyPersistedFileSync(src, filePath);
       return true;
     } catch (e) { return false; }
   }

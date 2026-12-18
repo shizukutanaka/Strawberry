@@ -10,6 +10,10 @@
 const fs = require('fs');
 const path = require('path');
 const { randomBytes } = require('crypto');
+const {
+  PERSISTED_FILE_MODE,
+  mkdirPersistedDirSync,
+} = require('./file-permissions');
 
 function makeTmp(filePath) {
   return `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
@@ -45,12 +49,13 @@ function sweepStaleTmps(dir, filePath) {
 // `filePath`, then fsync the directory so the rename itself is durable.
 function durableWrite(filePath, content) {
   const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
+  mkdirPersistedDirSync(dir);
   sweepStaleTmps(dir, filePath);
   const tmp = makeTmp(filePath);
   let fd;
   try {
-    fd = fs.openSync(tmp, 'w');
+    fd = fs.openSync(tmp, 'w', PERSISTED_FILE_MODE);
+    fs.fchmodSync(fd, PERSISTED_FILE_MODE);
     fs.writeSync(fd, content);
     fs.fsyncSync(fd); // flush file data+metadata before the rename
     fs.closeSync(fd);

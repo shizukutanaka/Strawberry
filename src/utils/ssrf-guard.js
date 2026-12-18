@@ -13,65 +13,136 @@
 const dns = require('dns');
 const net = require('net');
 
-// 与えられた IP 文字列が private/loopback/link-local/予約 かどうかを判定する純関数。
-// 不正な入力は安全側に倒して true（ブロック）を返す。
+const IPV4_SPECIAL_ROWS = [
+  ['0.0.0.0', 8, false],
+  ['0.0.0.0', 32, false],
+  ['10.0.0.0', 8, false],
+  ['100.64.0.0', 10, false],
+  ['127.0.0.0', 8, false],
+  ['169.254.0.0', 16, false],
+  ['172.16.0.0', 12, false],
+  ['192.0.0.0', 24, false],
+  ['192.0.0.0', 29, false],
+  ['192.0.0.8', 32, false],
+  ['192.0.0.9', 32, true],
+  ['192.0.0.10', 32, true],
+  ['192.0.0.170', 32, false],
+  ['192.0.0.171', 32, false],
+  ['192.0.2.0', 24, false],
+  ['192.31.196.0', 24, true],
+  ['192.52.193.0', 24, true],
+  ['192.88.99.0', 24, null],
+  ['192.88.99.2', 32, false],
+  ['192.168.0.0', 16, false],
+  ['192.175.48.0', 24, true],
+  ['198.18.0.0', 15, false],
+  ['198.51.100.0', 24, false],
+  ['203.0.113.0', 24, false],
+  ['240.0.0.0', 4, false],
+  ['255.255.255.255', 32, false],
+];
+
+const IPV6_SPECIAL_ROWS = [
+  ['::1', 128, false],
+  ['::', 128, false],
+  ['::ffff:0:0', 96, false],
+  ['64:ff9b::', 96, true],
+  ['64:ff9b:1::', 48, false],
+  ['100::', 64, false],
+  ['100:0:0:1::', 64, false],
+  ['2001::', 23, false],
+  ['2001::', 32, null],
+  ['2001:1::1', 128, true],
+  ['2001:1::2', 128, true],
+  ['2001:1::3', 128, true],
+  ['2001:2::', 48, false],
+  ['2001:3::', 32, true],
+  ['2001:4:112::', 48, true],
+  ['2001:10::', 28, null],
+  ['2001:20::', 28, true],
+  ['2001:30::', 28, true],
+  ['2001:db8::', 32, false],
+  ['2002::', 16, null],
+  ['2620:4f:8000::', 48, true],
+  ['3fff::', 20, false],
+  ['5f00::', 16, false],
+  ['fc00::', 7, false],
+  ['fe80::', 10, false],
+];
+
+function ipv4Number(addr) {
+  return addr.split('.').reduce((value, part) => (value << 8n) | BigInt(part), 0n);
+}
+
+function ipv6Number(addr) {
+  const groups = expandIpv6(addr);
+  if (!groups) return null;
+  return groups.reduce((value, group) => (value << 16n) | BigInt(group), 0n);
+}
+
+const IPV4_SPECIAL = IPV4_SPECIAL_ROWS.map(([text, prefix, global]) => ({
+  base: ipv4Number(text), prefix, global,
+}));
+const IPV6_SPECIAL = IPV6_SPECIAL_ROWS.map(([text, prefix, global]) => ({
+  base: ipv6Number(text), prefix, global,
+}));
+const LOW32 = 0xffffffffn;
+const V4_MAPPED_BASE = ipv6Number('::ffff:0:0');
+const V4_TRANSLATED_BASE = ipv6Number('::ffff:0:0:0');
+const NAT64_BASE = ipv6Number('64:ff9b::');
+const SIXTO4_BASE = ipv6Number('2002::');
+
+// multicast と deprecated site-local は special-purpose registry 外だが、
+// グローバル到達可能な宛先ではないため既存どおり遮断する。
+IPV4_SPECIAL.push({ base: ipv4Number('224.0.0.0'), prefix: 4, global: false });
+IPV6_SPECIAL.push({ base: ipv6Number('ff00::'), prefix: 8, global: false });
+IPV6_SPECIAL.push({ base: ipv6Number('fec0::'), prefix: 10, global: false });
+
+function inPrefix(value, base, bits, prefix) {
+  const shift = BigInt(bits - prefix);
+  return (value >> shift) === (base >> shift);
+}
+
+function longestSpecialRule(value, bits, rules) {
+  let best = null;
+  for (const rule of rules) {
+    if (!inPrefix(value, rule.base, bits, rule.prefix)) continue;
+    if (!best || rule.prefix > best.prefix) best = rule;
+  }
+  return best;
+}
+
+function ipv4GloballyReachable(value) {
+  const rule = longestSpecialRule(value, 32, IPV4_SPECIAL);
+  return rule ? rule.global === true : true;
+}
+
+function ipv6GloballyReachable(value) {
+  if (inPrefix(value, V4_MAPPED_BASE, 128, 96)) return ipv4GloballyReachable(value & LOW32);
+  if (inPrefix(value, V4_TRANSLATED_BASE, 128, 96)) return ipv4GloballyReachable(value & LOW32);
+  if (((value >> 32n) & LOW32) === 0x5efen) return ipv4GloballyReachable(value & LOW32);
+  if (inPrefix(value, NAT64_BASE, 128, 96)) return ipv4GloballyReachable(value & LOW32);
+  if (inPrefix(value, SIXTO4_BASE, 128, 16)) return ipv4GloballyReachable((value >> 80n) & LOW32);
+  if (inPrefix(value, 0n, 128, 96)) return ipv4GloballyReachable(value & LOW32);
+  const rule = longestSpecialRule(value, 128, IPV6_SPECIAL);
+  return rule ? rule.global === true : true;
+}
+
+// 与えられた IP 文字列が IANA special-purpose registry で Globally Reachable と
+// 肯定されない宛先かどうかを判定する純関数。IPv4 を実アドレスとして担ぐ IPv6 表記は
+// 内側の IPv4 で判定する。不正な入力は安全側に倒して true（ブロック）を返す。
 function isPrivateIp(ip) {
   if (typeof ip !== 'string' || ip.length === 0) return true;
-  let addr = ip.trim();
-
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1) は内側の IPv4 として評価する。
-  const lowered = addr.toLowerCase();
-  if (lowered.startsWith('::ffff:')) {
-    const tail = addr.slice(addr.lastIndexOf(':') + 1);
-    if (net.isIP(tail) === 4) addr = tail;
-  }
-
+  const addr = ip.trim();
   const kind = net.isIP(addr);
   if (kind === 4) {
-    const parts = addr.split('.').map((p) => Number(p));
-    if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
-      return true;
-    }
-    const [a, b] = parts;
-    if (a === 0) return true;                         // 0.0.0.0/8 "this network"
-    if (a === 10) return true;                        // RFC1918 10/8
-    if (a === 127) return true;                       // loopback 127/8
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
-    if (a === 169 && b === 254) return true;          // link-local + cloud metadata 169.254/16
-    if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16/12
-    if (a === 192 && b === 0) return true;            // 192.0.0/24 & 192.0.2/24 (special-use/TEST-NET)
-    if (a === 192 && b === 168) return true;          // RFC1918 192.168/16
-    if (a === 198 && (b === 18 || b === 19)) return true; // benchmark 198.18/15
-    if (a >= 224) return true;                        // multicast 224/4 + reserved 240/4
-    return false;
+    return !ipv4GloballyReachable(ipv4Number(addr));
   }
-
   if (kind === 6) {
-    const g = expandIpv6(addr);
-    if (!g) return true;
-    if (g.every((x) => x === 0)) return true;                       // :: unspecified
-    if (g[7] === 1 && g.slice(0, 7).every((x) => x === 0)) return true; // ::1 loopback
-    // IPv4-compatible (::/96) と IPv4-mapped (::ffff:0:0/96): 末尾32bitを
-    // IPv4 として再分類する。'::7f00:1' や '::ffff:0a00:1'（16進テール形式）の
-    // ようなループバック/RFC1918 埋め込みを検出するため。
-    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0
-        && (g[5] === 0 || g[5] === 0xffff)) {
-      const v4 = `${g[6] >>> 8}.${g[6] & 255}.${g[7] >>> 8}.${g[7] & 255}`;
-      return isPrivateIp(v4);
-    }
-    if ((g[0] & 0xffc0) === 0xfe80) return true;  // link-local fe80::/10 (fe80〜febf)
-    if ((g[0] & 0xffc0) === 0xfec0) return true;  // site-local fec0::/10 (deprecated)
-    if ((g[0] & 0xfe00) === 0xfc00) return true;  // unique-local fc00::/7
-    if ((g[0] & 0xff00) === 0xff00) return true;  // multicast ff00::/8
-    // IPv4 を埋め込む遷移機構・予約済み特殊用途: 到達側で内部 IPv4 に化けるため全遮断。
-    if (g[0] === 0x2002) return true;             // 6to4 2002::/16
-    if (g[0] === 0x2001 && g[1] === 0) return true;         // Teredo 2001:0::/32
-    if (g[0] === 0x2001 && g[1] === 0xdb8) return true;     // documentation 2001:db8::/32
-    if (g[0] === 0x64 && g[1] === 0xff9b
-        && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) return true; // NAT64 64:ff9b::/96
-    return false;
+    const value = ipv6Number(addr);
+    if (value === null) return true;
+    return !ipv6GloballyReachable(value);
   }
-
   return true; // 有効な IP として解釈できない → ブロック
 }
 

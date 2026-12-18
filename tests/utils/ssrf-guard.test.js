@@ -25,6 +25,33 @@ describe('isPrivateIp', () => {
     }
   });
 
+  it('blocks IPv4 ranges the IANA registry does not mark globally reachable', () => {
+    for (const ip of [
+      '0.0.0.0', '0.1.2.3',
+      '100.64.0.0', '100.127.255.255',
+      '192.0.0.1', '192.0.0.7', '192.0.0.8', '192.0.0.11',
+      '192.0.0.170', '192.0.0.171',
+      '192.0.2.1', // TEST-NET-1
+      '192.88.99.1', '192.88.99.2',
+      '198.51.100.1', // TEST-NET-2
+      '203.0.113.1', // TEST-NET-3
+      '240.0.0.1', '255.255.255.255',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(true);
+    }
+  });
+
+  it('allows IPv4 rows the IANA registry marks globally reachable', () => {
+    for (const ip of [
+      '192.0.0.9', '192.0.0.10',
+      '192.31.196.1', '192.52.193.1', '192.175.48.1',
+      '100.63.255.255', '100.128.0.0',
+      '198.17.255.255', '198.20.0.0',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(false);
+    }
+  });
+
   it('handles IPv6 loopback, link-local, ULA, and mapped IPv4', () => {
     expect(isPrivateIp('::1')).toBe(true);
     expect(isPrivateIp('::')).toBe(true);
@@ -61,6 +88,37 @@ describe('isPrivateIp', () => {
     expect(isPrivateIp('2001:470::1')).toBe(false);
   });
 
+  it('blocks IPv6 ranges the IANA registry does not mark globally reachable', () => {
+    for (const ip of [
+      '64:ff9b:1::1',
+      '100::1', '100:0:0:1::1',
+      '2001::1', '2001:100::1', '2001:1::4',
+      '2001:2::1', '2001:10::1',
+      '2002:7f00:1::',
+      '3fff::1', '5f00::1',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(true);
+    }
+  });
+
+  it('allows globally reachable IPv6 rows and judges IPv4-carrying spellings by the embedded IPv4', () => {
+    for (const ip of [
+      '2001:1::1', '2001:1::2', '2001:1::3',
+      '2001:3::1', '2001:4:112::1', '2001:20::1', '2001:30::1',
+      '2620:4f:8000::1', '5f01::1',
+      '::ffff:8.8.8.8', '::ffff:0:808:808', '::5efe:808:808',
+      '64:ff9b::808:808', '2002:808:808::', '::808:808',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(false);
+    }
+    for (const ip of [
+      '::ffff:198.51.100.1', '::ffff:0:a00:1', '::5efe:a00:1',
+      '64:ff9b::a00:1', '2002:a00:1::', '::a00:1',
+    ]) {
+      expect(isPrivateIp(ip)).toBe(true);
+    }
+  });
+
   it('blocks malformed / non-IP input defensively', () => {
     expect(isPrivateIp('')).toBe(true);
     expect(isPrivateIp('not-an-ip')).toBe(true);
@@ -93,6 +151,21 @@ describe('assertPublicUrl', () => {
     const spy = async () => { called = true; return [{ address: '93.184.216.34' }]; };
     await expect(assertPublicUrl('http://127.0.0.1:8080/x', spy)).rejects.toThrow(/private\/reserved/);
     expect(called).toBe(false); // literal IP short-circuits, no resolver call
+  });
+
+  it('blocks TEST-NET-1/2/3 literal and resolved hosts', async () => {
+    let called = false;
+    const spy = async () => { called = true; return [{ address: '93.184.216.34' }]; };
+    for (const url of ['http://192.0.2.1/', 'http://198.51.100.1/', 'http://203.0.113.1/']) {
+      await expect(assertPublicUrl(url, spy)).rejects.toThrow(/private\/reserved/);
+    }
+    expect(called).toBe(false);
+
+    for (const address of ['192.0.2.1', '198.51.100.1', '203.0.113.1']) {
+      const resolver = async () => [{ address, family: 4 }];
+      await expect(assertPublicUrl('https://public-looking.example/hook', resolver))
+        .rejects.toThrow(new RegExp(`private address ${address.replaceAll('.', '\\.')}`));
+    }
   });
 
   it('rejects non-http(s) schemes and malformed URLs', async () => {

@@ -7,6 +7,7 @@ const path = require('path');
 const { sendNotification, NotifyType } = require('./notifier');
 const { logger } = require('./logger');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { isPlainObject } = require('../db/json/json-shape');
 
 const SETTINGS_PATH = path.join(resolveDataDir(), 'notification-settings.json');
 
@@ -29,9 +30,7 @@ function loadAllSettings() {
   if (_settingsStamp !== stamp) {
     try {
       const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'));
-      _settingsCache = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? parsed
-        : {};
+      _settingsCache = isPlainObject(parsed) ? parsed : {};
     } catch (_) {
       _settingsCache = {};
     }

@@ -7,6 +7,7 @@ const path = require('path');
 const Joi = require('joi');
 const { atomicWriteJSON } = require('../db/json/atomicWrite');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { isPlainObject } = require('../db/json/json-shape');
 const { authenticateJWT, checkRole } = require('./middleware/security');
 const { asyncHandler, APIError, ErrorTypes } = require('../utils/error-handler');
 
@@ -44,7 +45,7 @@ function loadApiKeys() {
     if (!Array.isArray(raw)) {
       throw new Error('sandbox-apikeys.json root must be a JSON array');
     }
-    _keysCache = raw.filter(k => k !== null && typeof k === 'object' && !Array.isArray(k));
+    _keysCache = raw.filter(isPlainObject);
     _keysStamp = stamp;
   } catch (_) {
     return _keysCache || []; // 破損時は既キャッシュ維持（初回のみ空）

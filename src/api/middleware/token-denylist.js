@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { atomicWriteJSON } = require('../../db/json/atomicWrite');
 const { resolveDataDir } = require('../../db/json/data-dir');
+const { isPlainObject } = require('../../db/json/json-shape');
 const { logger } = require('../../utils/logger');
 
 const DENYLIST_PATH = path.join(resolveDataDir(), 'revoked-tokens.json');
@@ -40,7 +41,7 @@ function load() {
   try {
     if (stamp !== null) {
       const raw = JSON.parse(fs.readFileSync(DENYLIST_PATH, 'utf-8'));
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      if (!isPlainObject(raw)) {
         throw new Error('revoked-tokens.json root must be a JSON object');
       }
       for (const [jti, expiryMs] of Object.entries(raw)) {

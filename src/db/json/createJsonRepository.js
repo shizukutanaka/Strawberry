@@ -15,6 +15,7 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const { atomicWriteJSON } = require('./atomicWrite');
 const { resolveDataDir } = require('./data-dir');
+const { validateArrayOfObjects } = require('./json-shape');
 
 // プロトタイプ汚染対策（深層防御）。全リポジトリの create/update/updateIf がこの
 // チョークポイントを通るため、ここで危険キーを一括除去する。
@@ -100,14 +101,7 @@ function createJsonRepository(fileName, { finders = {}, onAccess } = {}) {
     try {
       const parsed = JSON.parse(raw);
       // トップレベルは配列が契約。破損して object 等になった場合も fail-closed。
-      if (!Array.isArray(parsed)) {
-        throw new Error('parsed JSON is not an array');
-      }
-      for (const [index, row] of parsed.entries()) {
-        if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-          throw new Error(`array element at index ${index} is not a plain object`);
-        }
-      }
+      validateArrayOfObjects(parsed);
       return parsed;
     } catch (e) {
       // 旧実装はパース失敗時にサイレントで [] を返していた。これは致命的:

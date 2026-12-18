@@ -4,6 +4,7 @@ const path = require('path');
 const { atomicWriteJSON } = require('../db/json/atomicWrite');
 const { registerDaemon, unregisterDaemon } = require('./daemon-registry');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { isPlainObject } = require('../db/json/json-shape');
 const { logger } = require('./logger');
 const { resilientNotify } = require('./resilient-notify');
 
@@ -41,7 +42,7 @@ function normalizeCounter(value) {
 }
 
 function normalizeSLA(parsed) {
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return defaultSLA();
+  if (!isPlainObject(parsed)) return defaultSLA();
   const history = Array.isArray(parsed.history) ? parsed.history : [];
   return {
     total: normalizeCounter(parsed.total),

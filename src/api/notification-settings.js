@@ -6,6 +6,7 @@ const Joi = require('joi');
 const { authenticateJWT } = require('./middleware/security');
 const { atomicWriteJSON } = require('../db/json/atomicWrite');
 const { resolveDataDir } = require('../db/json/data-dir');
+const { isPlainObject } = require('../db/json/json-shape');
 const { asyncHandler, APIError, ErrorTypes } = require('../utils/error-handler');
 const { withLock } = require('../utils/async-lock');
 
@@ -116,7 +117,7 @@ function loadSettings() {
   // JSON.parse を素通りさせる: parse 失敗は throw し呼び出し元で 500 にする。
   // 旧実装の catch→{} では POST が即座に上書きして全ユーザーの設定を消去していた。
   const parsed = JSON.parse(raw);
-  if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) {
+  if (!isPlainObject(parsed)) {
     throw new Error('[notification-settings] settings file is corrupt: expected a JSON object');
   }
   _settingsCache = parsed;

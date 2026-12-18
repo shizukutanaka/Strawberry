@@ -53,4 +53,19 @@ describe('anomaly-detector history root shape', () => {
     expect(history[0].type).toBe('existing');
     expect(history[1].type).toBe('probe_type');
   });
+
+  it('normalizes an over-cap persisted history back to the newest 1000 entries', async () => {
+    fs.mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
+    const seed = Array.from({ length: 1200 }, (_, i) => ({
+      time: `seed-${i}`,
+      type: 'seed',
+      detail: {},
+    }));
+    fs.writeFileSync(HISTORY_PATH, JSON.stringify(seed));
+    reportAnomaly('probe_type', {});
+    const history = await waitForPersistedProbe();
+    expect(history).toHaveLength(1000);
+    expect(history[0].time).toBe('seed-201');
+    expect(history[999].type).toBe('probe_type');
+  });
 });

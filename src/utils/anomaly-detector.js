@@ -10,6 +10,7 @@ const { appendAuditLog } = require('./audit-log');
 
 const ANOMALY_LOG_PATH = path.join(__dirname, '../../logs/anomaly.log');
 const ANOMALY_HISTORY_PATH = path.join(__dirname, '../../logs/anomaly-history.json');
+const MAX_ANOMALY_HISTORY_ENTRIES = 1000;
 
 // logs/ は .gitignore 済みのため新規 clone/デプロイでは存在しない。
 // mkdir しない appendFileSync は ENOENT を投げ、異常イベントの報告自体が
@@ -42,13 +43,13 @@ function reportAnomaly(type, detail = {}) {
     if (fs.existsSync(ANOMALY_HISTORY_PATH)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(ANOMALY_HISTORY_PATH, 'utf-8'));
-        history = Array.isArray(parsed) ? parsed : [];
+        history = Array.isArray(parsed) ? parsed.slice(-MAX_ANOMALY_HISTORY_ENTRIES) : [];
       } catch (_) {
         history = [];
       }
     }
     history.push(entry);
-    if (history.length > 1000) history.shift();
+    if (history.length > MAX_ANOMALY_HISTORY_ENTRIES) history.shift();
     atomicWriteJSON(ANOMALY_HISTORY_PATH, history);
   }).catch((e) => logger.warn(`[Anomaly] failed to persist anomaly-history: ${e.message}`));
   logger.warn('[Anomaly] 異常検知', entry);

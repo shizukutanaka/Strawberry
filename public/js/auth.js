@@ -3,20 +3,22 @@
 // (script-src 'self' only, no inline scripts) is the primary XSS mitigation
 // for this trade-off; there is no server-set httpOnly cookie session for the
 // bearer JWT used by the JSON API.
+import { getStorageItem, setStorageItem, removeStorageItem } from './storage.js';
+
 const TOKEN_KEY = 'strawberry.token';
 const REFRESH_KEY = 'strawberry.refreshToken';
 const USER_KEY = 'strawberry.user';
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  return getStorageItem(TOKEN_KEY);
 }
 
 export function getRefreshToken() {
-  return localStorage.getItem(REFRESH_KEY);
+  return getStorageItem(REFRESH_KEY);
 }
 
 export function getUser() {
-  const raw = localStorage.getItem(USER_KEY);
+  const raw = getStorageItem(USER_KEY);
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -26,17 +28,19 @@ export function getUser() {
 }
 
 export function setSession(token, user, refreshToken) {
-  localStorage.setItem(TOKEN_KEY, token);
+  const tokenPersisted = setStorageItem(TOKEN_KEY, token);
   // refreshToken は更新成功時にローテーションされ新しいものが返る。
   // 呼出し側が持っている場合のみ上書き（未供給なら既存値を保持）。
-  if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  const refreshPersisted = refreshToken ? setStorageItem(REFRESH_KEY, refreshToken) : true;
+  const userPersisted = setStorageItem(USER_KEY, JSON.stringify(user));
+  return tokenPersisted && refreshPersisted && userPersisted;
 }
 
 export function clearSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
-  localStorage.removeItem(USER_KEY);
+  const tokenRemoved = removeStorageItem(TOKEN_KEY);
+  const refreshRemoved = removeStorageItem(REFRESH_KEY);
+  const userRemoved = removeStorageItem(USER_KEY);
+  return tokenRemoved && refreshRemoved && userRemoved;
 }
 
 export function isAuthenticated() {

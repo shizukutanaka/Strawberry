@@ -1,7 +1,8 @@
 // public/js/app.js — entry point: theme, nav, route table, router start.
 import { route, setNotFound, start, navigate } from './router.js';
-import { el, clear } from './ui.js';
+import { el, clear, toast } from './ui.js';
 import { getUser, isAuthenticated, getToken, getRefreshToken, clearSession } from './auth.js';
+import { getStorageItem, setStorageItem, isPersistentStorageAvailable } from './storage.js';
 import * as loginPage from './pages/login.js';
 import * as registerPage from './pages/register.js';
 import * as notFoundPage from './pages/not-found.js';
@@ -19,7 +20,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme || '');
 }
 function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY);
+  const saved = getStorageItem(THEME_KEY);
   applyTheme(saved || '');
 }
 function toggleTheme() {
@@ -27,10 +28,13 @@ function toggleTheme() {
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const effectiveCurrent = current || (prefersDark ? 'dark' : 'light');
   const next = effectiveCurrent === 'dark' ? 'light' : 'dark';
-  localStorage.setItem(THEME_KEY, next);
+  setStorageItem(THEME_KEY, next);
   applyTheme(next);
 }
 initTheme();
+if (!isPersistentStorageAvailable()) {
+  toast('ブラウザのストレージが利用できないため、ログイン状態とテーマは保存されません', 'info', 8000);
+}
 document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
 
 // ---------- Nav / auth actions ----------

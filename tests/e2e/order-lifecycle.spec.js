@@ -34,6 +34,9 @@ test.describe('order lifecycle', () => {
     await expect(page.locator('.badge-matched')).toBeVisible({ timeout: 5000 });
 
     // Matched: the renter can start immediately (no payment step).
+    await page.evaluate(() => localStorage.clear());
+    await loginUI(page, renter.email, renter.password);
+    await page.goto(`/#/orders/${orderId}`);
     await expect(page.locator('button:has-text("利用を開始する")')).toBeVisible({ timeout: 5000 });
     await page.click('button:has-text("利用を開始する")');
     await expect(page.locator('.badge-active')).toBeVisible({ timeout: 5000 });

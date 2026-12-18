@@ -10,6 +10,7 @@ const { resilientNotify } = require('./resilient-notify');
 const SLA_PATH = path.join(resolveDataDir(), 'sla.json');
 const CHECK_INTERVAL = 60 * 1000; // 1分
 const HEALTH_TIMEOUT_MS = 5_000; // /health 応答待ちの上限
+const MAX_SLA_HISTORY_ENTRIES = 1440;
 
 
 // PORT は server 起動側の config.js では 1–65535 の整数だけが受理される。
@@ -41,11 +42,12 @@ function normalizeCounter(value) {
 
 function normalizeSLA(parsed) {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return defaultSLA();
+  const history = Array.isArray(parsed.history) ? parsed.history : [];
   return {
     total: normalizeCounter(parsed.total),
     up: normalizeCounter(parsed.up),
     down: normalizeCounter(parsed.down),
-    history: Array.isArray(parsed.history) ? parsed.history : [],
+    history: history.length > MAX_SLA_HISTORY_ENTRIES ? history.slice(-MAX_SLA_HISTORY_ENTRIES) : history,
   };
 }
 
@@ -88,7 +90,7 @@ async function updateSLA() {
     if (alive) sla.up++;
     else sla.down++;
     sla.history.push({ time: new Date().toISOString(), alive });
-    if (sla.history.length > 1440) sla.history.shift(); // 1日分だけ保持
+    if (sla.history.length > MAX_SLA_HISTORY_ENTRIES) sla.history.shift(); // 1日分だけ保持
     saveSLA(sla);
     if (!alive) {
       logger.warn('[SLA] 死活監視NG');

@@ -99,6 +99,22 @@ describe('sla-tracker', () => {
     }
   });
 
+  describe('normalizeSLA history cap', () => {
+    it('trims an over-cap history to the latest 1440 entries, dropping the oldest', () => {
+      const oversized = Array.from({ length: 1441 }, (_, i) => ({ time: `t${i}`, alive: true }));
+      const normalized = tracker.normalizeSLA({ total: 1, up: 1, down: 0, history: oversized });
+      expect(normalized.history).toHaveLength(1440);
+      expect(normalized.history[0].time).toBe('t1');
+      expect(normalized.history[1439].time).toBe('t1440');
+    });
+
+    it('leaves an at-or-under-cap history unchanged', () => {
+      const atCap = Array.from({ length: 1440 }, (_, i) => ({ time: `t${i}`, alive: i % 2 === 0 }));
+      const normalized = tracker.normalizeSLA({ total: 1, up: 1, down: 0, history: atCap });
+      expect(normalized.history).toEqual(atCap);
+    });
+  });
+
   it('startSLATracker installs no interval under NODE_ENV=test', () => {
     const spy = jest.spyOn(global, 'setInterval');
     tracker.startSLATracker();

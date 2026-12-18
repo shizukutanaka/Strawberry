@@ -19,6 +19,14 @@ function mkTmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'atomicwrite-test-'));
 }
 
+function modeOf(filePath) {
+  return fs.statSync(filePath).mode & 0o777;
+}
+
+// POSIX permission bits are not implemented on Windows (Node maps only the
+// write bit onto the read-only attribute), so exact octal assertions are POSIX-only.
+const posixIt = process.platform === 'win32' ? it.skip : it;
+
 describe('atomicWriteString', () => {
   let dir;
   beforeEach(() => { dir = mkTmpDir(); });
@@ -41,6 +49,29 @@ describe('atomicWriteString', () => {
     const target = path.join(dir, 'nested', 'deeper', 'out.txt');
     atomicWriteString(target, 'data');
     expect(fs.readFileSync(target, 'utf-8')).toBe('data');
+  });
+
+  posixIt('creates files as 0600 and containing directories as 0700 under a loose umask', () => {
+    const target = path.join(dir, 'secure-nested', 'deeper', 'out.txt');
+    const previousUmask = process.umask(0o022);
+    try {
+      atomicWriteString(target, 'data');
+    } finally {
+      process.umask(previousUmask);
+    }
+    expect(modeOf(target)).toBe(0o600);
+    expect(modeOf(path.dirname(target))).toBe(0o700);
+  });
+
+  posixIt('replaces a loose pre-existing file with owner-only 0600 permissions', () => {
+    const target = path.join(dir, 'out.txt');
+    fs.writeFileSync(target, 'old');
+    fs.chmodSync(target, 0o644);
+
+    atomicWriteString(target, 'new');
+
+    expect(fs.readFileSync(target, 'utf-8')).toBe('new');
+    expect(modeOf(target)).toBe(0o600);
   });
 
   it('leaves no leftover .tmp files after a successful write', () => {

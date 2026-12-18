@@ -13,6 +13,14 @@ const BACKUP_DIR = path.join(ROOT, 'backups');
 const backup = require('../../src/utils/backup');
 const cloudStorage = require('../../src/utils/cloud-storage');
 
+function modeOf(filePath) {
+  return fs.statSync(filePath).mode & 0o777;
+}
+
+// POSIX permission bits are not implemented on Windows; exact octal assertions
+// are meaningful only on POSIX hosts.
+const posixTest = process.platform === 'win32' ? test.skip : test;
+
 describe('cloud-storage の遅延 require', () => {
   test('任意 SDK 未導入でもモジュール読込自体は成功する', () => {
     expect(typeof cloudStorage.uploadToS3).toBe('function');
@@ -63,6 +71,46 @@ describe('backup.js: ローカル世代バックアップ', () => {
     fs.writeFileSync(tmpFile, 'not json{'); // 破損を模倣
     expect(backup.restoreFromLatestBackup(tmpFile)).toBe(true);
     expect(JSON.parse(fs.readFileSync(tmpFile))).toEqual([{ id: 'v1' }]);
+  });
+
+  posixTest('umask 0022 でも世代バックアップ複製を 0600 で作る', () => {
+    const target = path.join(path.dirname(tmpFile), 'mode-backup.json');
+    const base = path.basename(target);
+    const payload = JSON.stringify({ secret: 'x'.repeat(128 * 1024) });
+    fs.writeFileSync(target, payload);
+    fs.chmodSync(target, 0o644);
+
+    const previousUmask = process.umask(0o022);
+    try {
+      backup.backupLocalWithGeneration(target);
+    } finally {
+      process.umask(previousUmask);
+    }
+
+    const baks = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith(base + '.bak-'));
+    expect(baks.length).toBe(1);
+    createdBackups.push(...baks);
+    const backupPath = path.join(BACKUP_DIR, baks[0]);
+    expect(modeOf(backupPath)).toBe(0o600);
+    expect(modeOf(target)).toBe(0o600);
+    expect(fs.readFileSync(backupPath, 'utf8')).toBe(payload);
+  });
+
+  posixTest('緩い既存ファイルへリストアしても複製後は 0600 へ締め直す', () => {
+    const target = path.join(path.dirname(tmpFile), 'mode-restore.json');
+    const base = path.basename(target);
+    const name = `${base}.bak-20990101000001`;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.writeFileSync(path.join(BACKUP_DIR, name), '[]');
+    fs.chmodSync(path.join(BACKUP_DIR, name), 0o644);
+    createdBackups.push(name);
+
+    fs.writeFileSync(target, 'corrupted{');
+    fs.chmodSync(target, 0o644);
+    expect(backup.restoreFromLatestBackup(target)).toBe(true);
+
+    expect(JSON.parse(fs.readFileSync(target))).toEqual([]);
+    expect(modeOf(target)).toBe(0o600);
   });
 
   test('存在しないファイルのバックアップは no-op', () => {

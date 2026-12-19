@@ -113,6 +113,27 @@ describe('backup.js: ローカル世代バックアップ', () => {
     expect(modeOf(target)).toBe(0o600);
   });
 
+  test('同一ミリ秒の連続バックアップでも世代が黙って上書きされない', () => {
+    const target = path.join(path.dirname(tmpFile), `collision-probe-${process.pid}-${Date.now()}.json`);
+    const base = path.basename(target);
+    jest.useFakeTimers({ now: new Date('2026-01-02T03:04:05.006Z') });
+    try {
+      fs.writeFileSync(target, JSON.stringify([{ version: 1 }]));
+      backup.backupLocalWithGeneration(target);
+      fs.writeFileSync(target, JSON.stringify([{ version: 2 }]));
+      backup.backupLocalWithGeneration(target);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    const baks = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith(base + '.bak-'));
+    createdBackups.push(...baks);
+    expect(baks).toHaveLength(2);
+    const payloads = baks.map((name) => JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, name), 'utf8')));
+    expect(payloads).toContainEqual([{ version: 1 }]);
+    expect(payloads).toContainEqual([{ version: 2 }]);
+  });
+
   test('存在しないファイルのバックアップは no-op', () => {
     const missing = path.join(path.dirname(tmpFile), 'not-here.json');
     expect(() => backup.backupLocalWithGeneration(missing)).not.toThrow();

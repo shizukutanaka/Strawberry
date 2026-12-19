@@ -6,6 +6,7 @@ jest.mock('../../src/utils/resilient-notify', () => ({ resilientNotify: jest.fn(
 jest.mock('../../src/utils/audit-log', () => ({ appendAuditLog: jest.fn() }));
 
 const { reportAnomaly } = require('../../src/utils/anomaly-detector');
+const { logger } = require('../../src/utils/logger');
 
 const HISTORY_PATH = path.join(__dirname, '../../logs/anomaly-history.json');
 
@@ -67,5 +68,40 @@ describe('anomaly-detector history root shape', () => {
     expect(history).toHaveLength(1000);
     expect(history[0].time).toBe('seed-201');
     expect(history[999].type).toBe('probe_type');
+  });
+
+  it('quarantines unparseable history with a reason instead of overwriting the evidence', async () => {
+    const dir = path.dirname(HISTORY_PATH);
+    fs.mkdirSync(dir, { recursive: true });
+    const corruptPayload = `{broken-anomaly-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(HISTORY_PATH, corruptPayload);
+    const before = new Set(
+      fs.readdirSync(dir).filter((name) => name.startsWith('anomaly-history.json.corrupt-'))
+    );
+    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    let created = [];
+    try {
+      reportAnomaly('probe_type', {});
+      const history = await waitForPersistedProbe();
+      expect(history).toHaveLength(1);
+      expect(history[0].type).toBe('probe_type');
+
+      created = fs.readdirSync(dir)
+        .filter((name) => name.startsWith('anomaly-history.json.corrupt-') && !before.has(name));
+      expect(created).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, created[0]), 'utf-8')).toBe(corruptPayload);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('corrupt anomaly-history.json quarantined'),
+        expect.objectContaining({
+          error: expect.any(String),
+          quarantinedTo: expect.stringContaining('anomaly-history.json.corrupt-'),
+        })
+      );
+    } finally {
+      errorSpy.mockRestore();
+      for (const name of created) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch (_) {}
+      }
+    }
   });
 });

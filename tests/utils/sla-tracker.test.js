@@ -8,6 +8,7 @@ const path = require('path');
 const { resolveDataDir } = require('../../src/db/json/data-dir');
 const SLA_PATH = path.join(resolveDataDir(), 'sla.json');
 const tracker = require('../../src/utils/sla-tracker');
+const { logger } = require('../../src/utils/logger');
 
 function readSLA() {
   return JSON.parse(fs.readFileSync(SLA_PATH, 'utf-8'));
@@ -96,6 +97,41 @@ describe('sla-tracker', () => {
         expect(sla.history).toHaveLength(1);
         expect(sla.history[0].alive).toBe(true);
       });
+    }
+  });
+
+  it('quarantines unparseable sla.json with a reason instead of overwriting the history', async () => {
+    const dir = path.dirname(SLA_PATH);
+    const corruptPayload = `{broken-sla-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(SLA_PATH, corruptPayload);
+    const before = new Set(
+      fs.readdirSync(dir).filter((name) => name.startsWith('sla.json.corrupt-'))
+    );
+    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true });
+    let created = [];
+    try {
+      await tracker.updateSLA();
+      const sla = readSLA();
+      expect(sla.total).toBe(1);
+      expect(sla.up).toBe(1);
+
+      created = fs.readdirSync(dir)
+        .filter((name) => name.startsWith('sla.json.corrupt-') && !before.has(name));
+      expect(created).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, created[0]), 'utf-8')).toBe(corruptPayload);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('corrupt sla.json quarantined'),
+        expect.objectContaining({
+          error: expect.any(String),
+          quarantinedTo: expect.stringContaining('sla.json.corrupt-'),
+        })
+      );
+    } finally {
+      errorSpy.mockRestore();
+      for (const name of created) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch (_) {}
+      }
     }
   });
 

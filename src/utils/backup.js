@@ -75,12 +75,13 @@ function _targetFiles() {
 }
 
 // 世代付きローカル自動バックアップ（専用 BACKUP_DIR に書き込む）
+let backupSequence = 0;
 function backupLocalWithGeneration(filePath) {
   if (!fs.existsSync(filePath)) return;
   try { mkdirPersistedDirSync(BACKUP_DIR); } catch (_) {}
   const base = path.basename(filePath);
   const now = new Date();
-  const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 15);
+  const stamp = `${now.toISOString().replace(/[-:T.Z]/g, '')}-${process.pid}-${String(backupSequence++).padStart(6, '0')}`;
   const backupName = `${base}.bak-${stamp}`;
   const backupPath = path.join(BACKUP_DIR, backupName);
   copyPersistedFileSync(filePath, backupPath);

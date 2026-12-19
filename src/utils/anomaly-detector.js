@@ -7,6 +7,7 @@ const { logger } = require('./logger');
 const { appendRotated } = require('./log-rotate');
 const { resilientNotify } = require('./resilient-notify');
 const { appendAuditLog } = require('./audit-log');
+const { quarantineCorruptFile } = require('./quarantine-corrupt-file');
 
 const ANOMALY_LOG_PATH = path.join(__dirname, '../../logs/anomaly.log');
 const ANOMALY_HISTORY_PATH = path.join(__dirname, '../../logs/anomaly-history.json');
@@ -44,7 +45,8 @@ function reportAnomaly(type, detail = {}) {
       try {
         const parsed = JSON.parse(fs.readFileSync(ANOMALY_HISTORY_PATH, 'utf-8'));
         history = Array.isArray(parsed) ? parsed.slice(-MAX_ANOMALY_HISTORY_ENTRIES) : [];
-      } catch (_) {
+      } catch (e) {
+        quarantineCorruptFile(ANOMALY_HISTORY_PATH, 'Anomaly', e);
         history = [];
       }
     }

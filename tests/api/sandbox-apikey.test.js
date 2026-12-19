@@ -10,6 +10,7 @@ const { resolveDataDir } = require('../../src/db/json/data-dir');
 
 const KEY_PATH = path.join(resolveDataDir(), 'sandbox-apikeys.json');
 const { generateApiKey, addApiKey, isValidApiKey } = require('../../src/api/sandbox-apikey');
+const { logger } = require('../../src/utils/logger');
 
 describe('sandbox-apikey', () => {
   let saved;
@@ -21,6 +22,11 @@ describe('sandbox-apikey', () => {
       try { fs.unlinkSync(KEY_PATH); } catch {}
     } else {
       fs.writeFileSync(KEY_PATH, saved);
+    }
+    for (const name of fs.readdirSync(path.dirname(KEY_PATH))) {
+      if (name.startsWith('sandbox-apikeys.json.corrupt-')) {
+        try { fs.unlinkSync(path.join(path.dirname(KEY_PATH), name)); } catch (_) {}
+      }
     }
   });
   beforeEach(() => {
@@ -52,7 +58,7 @@ describe('sandbox-apikey', () => {
   it('破損/不在のキーファイルはクラッシュせず false', () => {
     fs.writeFileSync(KEY_PATH, '{broken');
     expect(isValidApiKey('x')).toBe(false);
-    fs.unlinkSync(KEY_PATH);
+    fs.rmSync(KEY_PATH, { force: true });
     expect(isValidApiKey('x')).toBe(false);
   });
 
@@ -66,6 +72,44 @@ describe('sandbox-apikey', () => {
     expect(isValidApiKey('x')).toBe(false);
     const issued = addApiKey('u-shape');
     expect(isValidApiKey(issued)).toBe(true);
+  });
+
+  it('unparseable なキーファイルは理由付きで退避し、発行時に証跡を上書きしない', () => {
+    const dir = path.dirname(KEY_PATH);
+    const corruptPayload = `{broken-sandbox-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(KEY_PATH, corruptPayload);
+    const before = new Set(
+      fs.readdirSync(dir).filter((name) => name.startsWith('sandbox-apikeys.json.corrupt-'))
+    );
+    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    let created = [];
+    try {
+      const issued = addApiKey('u-corrupt');
+      expect(isValidApiKey(issued)).toBe(true);
+      created = fs.readdirSync(dir)
+        .filter((name) => name.startsWith('sandbox-apikeys.json.corrupt-') && !before.has(name));
+      expect(created).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, created[0]), 'utf-8')).toBe(corruptPayload);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('corrupt sandbox-apikeys.json quarantined'),
+        expect.objectContaining({ error: expect.any(String) })
+      );
+    } finally {
+      errorSpy.mockRestore();
+      for (const name of created) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch (_) {}
+      }
+    }
+  });
+
+  it('退避後も既に読み込み済みのキーを一貫して検証できる', () => {
+    const valid = generateApiKey();
+    atomicWriteJSON(KEY_PATH, [{ userId: 'u-cached', key: valid, created: new Date().toISOString() }]);
+    expect(isValidApiKey(valid)).toBe(true);
+
+    fs.writeFileSync(KEY_PATH, '{broken-after-cache');
+    expect(isValidApiKey(valid)).toBe(true);
+    expect(isValidApiKey(valid)).toBe(true);
   });
 
   it('null/非オブジェクト要素を無視し、有効なキーで検証・発行を続行できる', () => {

@@ -9,6 +9,7 @@ const { atomicWriteJSON } = require('../../db/json/atomicWrite');
 const { resolveDataDir } = require('../../db/json/data-dir');
 const { isPlainObject } = require('../../db/json/json-shape');
 const { logger } = require('../../utils/logger');
+const { quarantineCorruptFile } = require('../../utils/quarantine-corrupt-file');
 
 const DENYLIST_PATH = path.join(resolveDataDir(), 'revoked-tokens.json');
 
@@ -50,6 +51,7 @@ function load() {
     }
     denylist = fresh;
   } catch (err) {
+    quarantineCorruptFile(DENYLIST_PATH, 'token-denylist', err);
     // 破損ファイル読み込み失敗 — 必ず警告する。既ロード済みマップは維持する:
     // キャッシュを破棄すると過去の失効トークンを再受理してしまう（Devin Review 指摘）。
     // 初回ロード失敗時のみ空マップで起動継続する。

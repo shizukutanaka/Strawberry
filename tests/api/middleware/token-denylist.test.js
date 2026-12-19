@@ -39,8 +39,23 @@ describe('token-denylist', () => {
     // 破損した更新が既存の失効キャッシュを捨てないこと（Devin Review #70 指摘回帰）
     revoke('kept-jti', Date.now() + 60_000);
     expect(isRevoked('kept-jti')).toBe(true);
-    fs.writeFileSync(DENYLIST, '{ not valid json');
+    const dir = path.dirname(DENYLIST);
+    const before = new Set(
+      fs.readdirSync(dir).filter((name) => name.startsWith('revoked-tokens.json.corrupt-'))
+    );
+    const corruptPayload = `{broken-denylist-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(DENYLIST, corruptPayload);
     expect(isRevoked('kept-jti')).toBe(true);
+    const created = fs.readdirSync(dir)
+      .filter((name) => name.startsWith('revoked-tokens.json.corrupt-') && !before.has(name));
+    try {
+      expect(created).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, created[0]), 'utf-8')).toBe(corruptPayload);
+    } finally {
+      for (const name of created) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch (_) {}
+      }
+    }
   });
 
   it('keeps enforcing cached revocations when the file becomes a JSON string', () => {

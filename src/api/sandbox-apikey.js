@@ -10,6 +10,7 @@ const { resolveDataDir } = require('../db/json/data-dir');
 const { isPlainObject } = require('../db/json/json-shape');
 const { authenticateJWT, checkRole } = require('./middleware/security');
 const { asyncHandler, APIError, ErrorTypes } = require('../utils/error-handler');
+const { quarantineCorruptFile } = require('../utils/quarantine-corrupt-file');
 
 const SANDBOX_KEY_PATH = path.join(resolveDataDir(), 'sandbox-apikeys.json');
 
@@ -26,6 +27,7 @@ function generateApiKey() {
 const fs = require('fs');
 let _keysStamp = undefined; // undefined=未ロード, null=ファイル不在, string=指紋
 let _keysCache = null;
+let _keysQuarantined = false;
 function _fileStamp() {
   try {
     const s = fs.statSync(SANDBOX_KEY_PATH);
@@ -39,7 +41,7 @@ function loadApiKeys() {
   if (stamp !== null && _keysStamp === stamp) return _keysCache;
   // ファイル不在は「キー0件」として扱いキャッシュもする（指紋は null で
   // 記録できないので毎回 stat になる — 不在時のコストは stat 1回のみで可）
-  if (stamp === null) return [];
+  if (stamp === null) return _keysQuarantined && _keysCache ? _keysCache : [];
   try {
     const raw = JSON.parse(fs.readFileSync(SANDBOX_KEY_PATH, 'utf-8'));
     if (!Array.isArray(raw)) {
@@ -47,7 +49,10 @@ function loadApiKeys() {
     }
     _keysCache = raw.filter(isPlainObject);
     _keysStamp = stamp;
-  } catch (_) {
+    _keysQuarantined = false;
+  } catch (e) {
+    quarantineCorruptFile(SANDBOX_KEY_PATH, 'sandbox-apikey', e);
+    _keysQuarantined = true;
     return _keysCache || []; // 破損時は既キャッシュ維持（初回のみ空）
   }
   return _keysCache;
@@ -57,6 +62,7 @@ function addApiKey(userId) {
   const key = generateApiKey();
   keys.push({ userId, key, created: new Date().toISOString() });
   atomicWriteJSON(SANDBOX_KEY_PATH, keys);
+  _keysQuarantined = false;
   return key;
 }
 function isValidApiKey(key) {

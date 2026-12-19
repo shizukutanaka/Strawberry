@@ -7,6 +7,7 @@ const { resolveDataDir } = require('../db/json/data-dir');
 const { isPlainObject } = require('../db/json/json-shape');
 const { logger } = require('./logger');
 const { resilientNotify } = require('./resilient-notify');
+const { quarantineCorruptFile } = require('./quarantine-corrupt-file');
 
 const SLA_PATH = path.join(resolveDataDir(), 'sla.json');
 const CHECK_INTERVAL = 60 * 1000; // 1分
@@ -56,7 +57,8 @@ function loadSLA() {
   if (!fs.existsSync(SLA_PATH)) return defaultSLA();
   try {
     return normalizeSLA(JSON.parse(fs.readFileSync(SLA_PATH, 'utf-8')));
-  } catch (_) {
+  } catch (e) {
+    quarantineCorruptFile(SLA_PATH, 'SLA', e);
     return defaultSLA();
   }
 }

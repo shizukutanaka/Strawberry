@@ -10,6 +10,8 @@ const request = require('supertest');
 const { app } = require('../../src/api/server');
 const orderRouter = require('../../src/api/routes/order');
 const OrderRepository = require('../../src/db/json/OrderRepository');
+const UptimeRepository = require('../../src/db/json/UptimeRepository');
+const providerUptime = require('../../src/reputation/provider-uptime');
 const GpuRepository = require('../../src/db/json/GpuRepository');
 const UserRepository = require('../../src/db/json/UserRepository');
 
@@ -34,6 +36,58 @@ describe('usage-session reaping prevents memory leaks', () => {
     expect(sessions.has(cancelledOrder.id)).toBe(false); // terminal → reaped
 
     sessions.delete(activeOrder.id); // cleanup
+  });
+
+  it('reaps provider-uptime volatile order state together with the usage session', () => {
+    providerUptime._resetVolatileState();
+    const providerId = `reap-provider-${Date.now().toString(36)}`;
+    const order = OrderRepository.create({ status: 'active', durationMinutes: 60, providerId });
+    sessions.set(order.id, new OrderUsageSession(order.id, providerId, 'renter'));
+
+    try {
+      providerUptime.recordProviderHeartbeat(providerId, order.id, 1000);
+      expect(providerUptime._volatileOrderStateSizes()).toEqual({
+        lastProviderBeatByOrder: 1,
+        countedOrders: 1,
+      });
+
+      OrderRepository.update(order.id, { status: 'completed' });
+      reap();
+
+      expect(sessions.has(order.id)).toBe(false);
+      expect(providerUptime._volatileOrderStateSizes()).toEqual({
+        lastProviderBeatByOrder: 0,
+        countedOrders: 0,
+      });
+    } finally {
+      sessions.delete(order.id);
+      providerUptime._resetVolatileState();
+      const rec = UptimeRepository.getByProviderId(providerId);
+      if (rec) UptimeRepository.delete(rec.id);
+    }
+  });
+
+  it('keeps provider-uptime volatile order state while the order remains active', () => {
+    providerUptime._resetVolatileState();
+    const providerId = `active-provider-${Date.now().toString(36)}`;
+    const order = OrderRepository.create({ status: 'active', durationMinutes: 60, providerId });
+    sessions.set(order.id, new OrderUsageSession(order.id, providerId, 'renter'));
+
+    try {
+      providerUptime.recordProviderHeartbeat(providerId, order.id, 1000);
+      reap();
+
+      expect(sessions.has(order.id)).toBe(true);
+      expect(providerUptime._volatileOrderStateSizes()).toEqual({
+        lastProviderBeatByOrder: 1,
+        countedOrders: 1,
+      });
+    } finally {
+      sessions.delete(order.id);
+      providerUptime._resetVolatileState();
+      const rec = UptimeRepository.getByProviderId(providerId);
+      if (rec) UptimeRepository.delete(rec.id);
+    }
   });
 
   it('reaps orphaned sessions whose order no longer exists', () => {

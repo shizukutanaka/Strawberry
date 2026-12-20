@@ -73,6 +73,7 @@ function _deleteHeartbeatsForOrder(orderId) {
   for (const key of heartbeatTimestamps.keys()) {
     if (key.startsWith(prefix)) heartbeatTimestamps.delete(key);
   }
+  providerUptime.forgetOrderHeartbeat(orderId);
 }
 function reapUsageSessions() {
   // 遅延 require: モジュール末尾で定義される OrderRepository をクロージャ経由で参照する。

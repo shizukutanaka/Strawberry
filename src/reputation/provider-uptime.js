@@ -182,6 +182,12 @@ function _clamp01(n) {
   return n < 0 ? 0 : n > 1 ? 1 : n;
 }
 
+function forgetOrderHeartbeat(orderId) {
+  if (!orderId) return;
+  lastProviderBeatByOrder.delete(orderId);
+  countedOrders.delete(orderId);
+}
+
 // プロバイダー（lender ロール）ハートビート 1 件を記録する。
 // order ルートの heartbeat ハンドラから best-effort で呼ばれる。
 function recordProviderHeartbeat(providerId, orderId, nowMs = Date.now()) {
@@ -315,15 +321,24 @@ function _resetVolatileState() {
   _lastFlushAt = 0;
 }
 
+function _volatileOrderStateSizes() {
+  return {
+    lastProviderBeatByOrder: lastProviderBeatByOrder.size,
+    countedOrders: countedOrders.size,
+  };
+}
+
 module.exports = {
   recordProviderHeartbeat,
   recordSlaBreach,
+  forgetOrderHeartbeat,
   getReliability,
   GAP_THRESHOLD_MS,
   MIN_BEATS_FOR_SCORE,
   FLUSH_INTERVAL_MS,
   _flushPending,
   _resetVolatileState,
+  _volatileOrderStateSizes,
   _resolvePositiveMsEnv: resolvePositiveMsEnv,
   _resolvePositiveIntEnv: resolvePositiveIntEnv,
   _resolveUnitIntervalEnv: resolveUnitIntervalEnv,

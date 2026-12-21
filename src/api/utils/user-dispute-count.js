@@ -12,14 +12,19 @@ const UserRepository = require('../../db/json/UserRepository');
  * @param {'vindicatedDisputeCount'|'deniedDisputeCount'} field
  * @returns {Promise<number|null>} 加算後の値。ユーザー不在時は null（例外は投げない）
  */
+function readDisputeCount(user, field) {
+  const n = Number(user && user[field]);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 async function incrementDisputeCount(userId, field) {
   return withLock(`user:${userId}:disputeCount`, async () => {
     const u = UserRepository.getById(userId);
     if (!u) return null;
-    const next = (u[field] || 0) + 1;
+    const next = readDisputeCount(u, field) + 1;
     UserRepository.update(userId, { [field]: next });
     return next;
   });
 }
 
-module.exports = { incrementDisputeCount };
+module.exports = { incrementDisputeCount, readDisputeCount };

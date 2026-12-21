@@ -19,6 +19,30 @@ function defaultStats() {
   };
 }
 
+function finiteNumber(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function counterValue(value) {
+  const n = finiteNumber(value, 0);
+  return n > 0 ? n : 0;
+}
+
+const COUNTER_KEYS = [
+  'completedJobs', 'failedJobs', 'auditPasses', 'auditFails',
+  'stake', 'slashCount', 'attestationPasses', 'attestationFails',
+];
+
+function normalizeStats(stats) {
+  const out = { ...stats };
+  for (const key of COUNTER_KEYS) {
+    if (out[key] !== undefined) out[key] = counterValue(out[key]);
+  }
+  out.slaUptimePct = finiteNumber(out.slaUptimePct, 100);
+  out.interruptionRate = finiteNumber(out.interruptionRate, 0);
+  return out;
+}
+
 function createReputationService({ repository } = {}) {
   const repo = repository || require('../db/json/ReputationRepository');
 
@@ -32,8 +56,8 @@ function createReputationService({ repository } = {}) {
   // 現在の stats に patch(stats)->部分stats を適用して保存
   function mutate(providerId, patchFn) {
     const rec = ensure(providerId);
-    const stats = { ...defaultStats(), ...rec.stats };
-    const next = { ...stats, ...patchFn(stats) };
+    const stats = normalizeStats({ ...defaultStats(), ...rec.stats });
+    const next = normalizeStats({ ...stats, ...patchFn(stats) });
     return repo.update(rec.id, { stats: next, updatedAt: new Date().toISOString() });
   }
 

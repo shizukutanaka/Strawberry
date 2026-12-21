@@ -27,7 +27,7 @@ const { logger } = require('../utils/logger');
 function notifyPriceWatchers(gpu, previousInfo, deps = {}) {
   const repo = deps.repo || WatchRepository;
   const notify = deps.notify || notifyUser;
-  if (!gpu || typeof gpu.pricePerHour !== 'number' || typeof gpu.id !== 'string') return 0;
+  if (!gpu || typeof gpu.pricePerHour !== 'number' || !Number.isFinite(gpu.pricePerHour) || typeof gpu.id !== 'string') return 0;
 
   // 後方互換: 第2引数が数値なら previousPrice として扱う
   const previousPrice = typeof previousInfo === 'number'
@@ -40,7 +40,7 @@ function notifyPriceWatchers(gpu, previousInfo, deps = {}) {
   const newPrice = gpu.pricePerHour;
 
   // 値下げイベント: newPrice が previousPrice より下がった場合
-  const isPriceDrop = typeof previousPrice === 'number' && newPrice < previousPrice;
+  const isPriceDrop = typeof previousPrice === 'number' && Number.isFinite(previousPrice) && newPrice < previousPrice;
   // 空き復帰イベント: available:false → 借りられる状態に戻った場合
   // 「actionable な通知」条件に availability を追加した帰結:
   //   available:false 中の値下げは偽シグナルとして抑制 → GPU が戻った瞬間に通知が必要。
@@ -61,7 +61,7 @@ function notifyPriceWatchers(gpu, previousInfo, deps = {}) {
 
   let notified = 0;
   for (const w of watches) {
-    if (!w || typeof w.targetPrice !== 'number') continue;
+    if (!w || typeof w.targetPrice !== 'number' || !Number.isFinite(w.targetPrice)) continue;
     if (w.userId === gpu.providerId) continue;      // 自分の出品は通知しない
     if (newPrice > w.targetPrice) continue;         // 目標価格に届いていない
 
@@ -74,7 +74,7 @@ function notifyPriceWatchers(gpu, previousInfo, deps = {}) {
       //   previousPrice <= lNP <= newPrice < previousPrice → previousPrice < previousPrice（矛盾）
       // となるため事実上 lNP > newPrice（新安値）以外では suppress されない。
       // 換言: previousPrice > lNP のとき (「一度上昇」あり) は必ず通知する。
-      if (typeof w.lastNotifiedPrice === 'number') {
+      if (typeof w.lastNotifiedPrice === 'number' && Number.isFinite(w.lastNotifiedPrice)) {
         const alreadyAtOrBelow = w.lastNotifiedPrice <= newPrice;
         const noRiseSinceNotify = typeof previousPrice !== 'number' || previousPrice <= w.lastNotifiedPrice;
         if (alreadyAtOrBelow && noRiseSinceNotify) continue;
@@ -121,8 +121,8 @@ function notifyPriceWatchers(gpu, previousInfo, deps = {}) {
 function notifyWatchJustCreated(gpu, watch, deps = {}) {
   const repo = deps.repo || WatchRepository;
   const notify = deps.notify || notifyUser;
-  if (!gpu || typeof gpu.pricePerHour !== 'number') return false;
-  if (!watch || typeof watch.targetPrice !== 'number') return false;
+  if (!gpu || typeof gpu.pricePerHour !== 'number' || !Number.isFinite(gpu.pricePerHour)) return false;
+  if (!watch || typeof watch.targetPrice !== 'number' || !Number.isFinite(watch.targetPrice)) return false;
   // GPU がレンタル可能かつ現在価格が目標以下でなければ即時通知は不要
   if (gpu.available === false) return false;
   if (gpu.pricePerHour > watch.targetPrice) return false;

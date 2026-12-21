@@ -46,7 +46,7 @@ function load() {
         throw new Error('revoked-tokens.json root must be a JSON object');
       }
       for (const [jti, expiryMs] of Object.entries(raw)) {
-        if (typeof expiryMs === 'number') fresh.set(jti, expiryMs);
+        if (Number.isFinite(expiryMs)) fresh.set(jti, expiryMs);
       }
     }
     denylist = fresh;

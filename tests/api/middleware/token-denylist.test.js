@@ -93,6 +93,19 @@ describe('token-denylist', () => {
     spy.mockRestore();
   });
 
+  it('does not adopt non-finite expiry entries while keeping healthy entries revoked', () => {
+    fs.writeFileSync(DENYLIST, `{"nonfinite-jti":1e999,"healthy-nonfinite-jti":${Date.now() + 60_000}}`);
+    expect(isRevoked('healthy-nonfinite-jti')).toBe(true);
+    expect(isRevoked('nonfinite-jti')).toBe(false);
+  });
+
+  it('keeps healthy revocations through persist when non-finite entries were present', () => {
+    fs.writeFileSync(DENYLIST, `{"nonfinite-roundtrip-jti":1e999,"healthy-roundtrip-jti":${Date.now() + 60_000}}`);
+    expect(isRevoked('healthy-roundtrip-jti')).toBe(true);
+    revoke('persist-trigger-jti', Date.now() + 60_000);
+    expect(isRevoked('healthy-roundtrip-jti')).toBe(true);
+  });
+
   it('prunes expired entries from the file (amortized GC)', () => {
     // ファイルに期限切れエントリを直接書く（revoke は過去 exp を 24h 矯正するため）。
     // GC の persist は 60s 間隔で amortize されるため、直前テストで時計が進め済みでも

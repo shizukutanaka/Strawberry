@@ -8,6 +8,7 @@ const marketplace = require('../../marketplace/default');
 const rbac = require('../middleware/rbac');
 const { withLock } = require('../../utils/async-lock');
 const { asyncHandler } = require('../../utils/error-handler');
+const { orderSlotEndMs } = require('../../utils/order-occupancy');
 
 const isProd = process.env.NODE_ENV === 'production';
 // バリデーション由来の想定内エラー（400）は e.message をそのまま返す。
@@ -124,13 +125,13 @@ router.get('/stats', (req, res) => {
       allOrders.filter(o => {
         if (!BLOCKING.has(o.status)) return false;
         const s = new Date(o.scheduledStartAt || o.createdAt).getTime();
-        const e = s + (o.durationMinutes || 0) * 60 * 1000;
+        const e = orderSlotEndMs(s, o.durationMinutes);
         return s <= nowMs && e > nowMs;
       }).map(o => o.gpuId)
     );
 
     const availableGpus = allGpus.filter(g => g.available !== false && !occupiedGpuIds.has(g.id));
-    const prices = availableGpus.map(g => g.pricePerHour).filter(p => typeof p === 'number' && p > 0);
+    const prices = availableGpus.map(g => g.pricePerHour).filter(p => typeof p === 'number' && Number.isFinite(p) && p > 0);
     const avgPrice = prices.length ? prices.reduce((s, p) => s + p, 0) / prices.length : null;
     const minPrice = prices.length ? Math.min(...prices) : null;
     const maxPrice = prices.length ? Math.max(...prices) : null;

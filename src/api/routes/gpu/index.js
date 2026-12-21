@@ -25,6 +25,7 @@ const { appendAuditLog } = require('../../../utils/audit-log');
 const WatchRepository = require('../../../db/json/WatchRepository');
 const { notifyPriceWatchers, notifyWatchJustCreated } = require('../../../services/price-watch');
 const { MarketPricingEngine } = require('../../../core/market-pricing-engine');
+const { orderSlotEndMs } = require('../../../utils/order-occupancy');
 // 市場価格エンジンはステートレスな計算器のためシングルトンで共有。
 // （価格キャッシュ Map はインスタンス内に持つが、計算自体は純粋なので共有で問題ない）
 const _marketPricingEngine = new MarketPricingEngine();
@@ -53,11 +54,27 @@ function marketReferenceFor(gpu, durationMinutes) {
 const _gpuRatingCache = new Map();
 const GPU_RATING_TTL = process.env.NODE_ENV === 'test' ? 0 : 3 * 60 * 1000;
 
+function isValidReviewRating(rating) {
+  return Number.isInteger(rating) && rating >= 1 && rating <= 5;
+}
+
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function compareNumbersInvalidLast(a, b, compare) {
+  const aValid = finiteNumber(a);
+  const bValid = finiteNumber(b);
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  if (!aValid) return 0;
+  return compare();
+}
+
 function getGpuRating(gpuId) {
   const cached = _gpuRatingCache.get(gpuId);
   if (cached && Date.now() - cached.cachedAt < GPU_RATING_TTL) return cached;
   const OrderRepository = require('../../../db/json/OrderRepository');
-  const orders = OrderRepository.getAll().filter(o => o.gpuId === gpuId && o.review);
+  const orders = OrderRepository.getAll().filter(o => o.gpuId === gpuId && o.review && isValidReviewRating(o.review.rating));
   const count = orders.length;
   const avg = count > 0
     ? Math.round((orders.reduce((s, o) => s + o.review.rating, 0) / count) * 10) / 10
@@ -143,13 +160,13 @@ router.get('/', asyncHandler(async (req, res) => {
   }
   // フィルタリング
   if (filters.minMemoryGB > 0) {
-    gpus = gpus.filter(gpu => gpu.memoryGB >= filters.minMemoryGB);
+    gpus = gpus.filter(gpu => finiteNumber(gpu.memoryGB) && gpu.memoryGB >= filters.minMemoryGB);
   }
   if (filters.vendor) {
     gpus = gpus.filter(gpu => gpu.vendor.toLowerCase().includes(filters.vendor.toLowerCase()));
   }
   if (filters.maxPrice) {
-    gpus = gpus.filter(gpu => gpu.pricePerHour <= filters.maxPrice);
+    gpus = gpus.filter(gpu => finiteNumber(gpu.pricePerHour) && gpu.pricePerHour <= filters.maxPrice);
   }
   if (filters.features) {
     gpus = gpus.filter(gpu => {
@@ -190,7 +207,7 @@ router.get('/', asyncHandler(async (req, res) => {
     allOrders.filter(o => {
       if (!BLOCKING.has(o.status)) return false;
       const slotStart = new Date(o.scheduledStartAt || o.createdAt).getTime();
-      const slotEnd = slotStart + (o.durationMinutes || 0) * 60 * 1000;
+      const slotEnd = orderSlotEndMs(slotStart, o.durationMinutes);
       return slotStart <= nowMs && slotEnd > nowMs;
     }).map(o => o.gpuId)
   );
@@ -217,7 +234,7 @@ router.get('/', asyncHandler(async (req, res) => {
       const r = o.review.rating;
       // 書込み経路と同じ検証（整数 1-5 の数値）。isFinite+クランプでは
       // null→0→1点・"99"→5点 のように破損レコードが平均を歪める。
-      if (!Number.isInteger(r) || r < 1 || r > 5) continue;
+      if (!isValidReviewRating(r)) continue;
       const cur = reviewMap.get(o.gpuId) || { sum: 0, count: 0 };
       cur.sum += r;
       cur.count++;
@@ -259,7 +276,7 @@ router.get('/', asyncHandler(async (req, res) => {
       return avgB - avgA; // 常に高評価順（降順）
     });
   } else if (sort === 'memory') {
-    gpus.sort((a, b) => sortDir * (b.memoryGB - a.memoryGB));
+    gpus.sort((a, b) => compareNumbersInvalidLast(a.memoryGB, b.memoryGB, () => sortDir * (b.memoryGB - a.memoryGB)));
   } else if (sort === 'reliability') {
     // 信頼性スコアの高い順（未計測=null は 0 扱いで末尾に寄せる）。常に降順。
     gpus.sort((a, b) => {
@@ -270,12 +287,12 @@ router.get('/', asyncHandler(async (req, res) => {
   } else if (sort === 'availability') {
     // 空き GPU を先に表示
     gpus.sort((a, b) => {
-      if (a.available === b.available) return a.pricePerHour - b.pricePerHour;
+      if (a.available === b.available) return compareNumbersInvalidLast(a.pricePerHour, b.pricePerHour, () => a.pricePerHour - b.pricePerHour);
       return a.available ? -1 : 1;
     });
   } else {
     // price (default)
-    gpus.sort((a, b) => sortDir * (a.pricePerHour - b.pricePerHour));
+    gpus.sort((a, b) => compareNumbersInvalidLast(a.pricePerHour, b.pricePerHour, () => sortDir * (a.pricePerHour - b.pricePerHour)));
   }
   // ページネーション（limit: 1..200 既定50 / offset: 0..100000）
   // offset を上限化する理由: 未認証エンドポイントで offset=999999999 を指定されると
@@ -392,7 +409,7 @@ router.get('/:id/reviews', asyncHandler(async (req, res) => {
    // GPU 単位で借り手を列挙できる（renter-profile と組合せて renter プロファイリング可能）。
    // 公開して問題ない rating/comment/reviewedAt のみを明示的に投影する。
   const reviews = OrderRepository.getAll()
-    .filter(o => o.gpuId === gpuId && o.review)
+    .filter(o => o.gpuId === gpuId && o.review && isValidReviewRating(o.review.rating))
     .sort((a, b) => (b.review.reviewedAt || '').localeCompare(a.review.reviewedAt || ''))
     .map(o => ({
       orderId: o.id,
@@ -419,7 +436,7 @@ router.get('/:id/market-rate', asyncHandler(async (req, res) => {
   if (!gpu) return res.status(404).json({ error: 'GPU not found' });
 
   const peers = GpuRepository.getAll()
-    .filter(g => g.model === gpu.model && typeof g.pricePerHour === 'number' && g.pricePerHour > 0)
+    .filter(g => g.model === gpu.model && typeof g.pricePerHour === 'number' && Number.isFinite(g.pricePerHour) && g.pricePerHour > 0)
     .map(g => g.pricePerHour)
     .sort((a, b) => a - b);
   const sampleCount = peers.length;
@@ -891,7 +908,7 @@ router.get('/:id/estimate', asyncHandler(async (req, res) => {
   const gpuId = req.params.id;
   const gpu = GpuRepository.getById(gpuId);
   if (!gpu) return res.status(404).json({ error: 'GPU not found' });
-  if (!gpu.pricePerHour || gpu.pricePerHour <= 0) {
+  if (typeof gpu.pricePerHour !== 'number' || !Number.isFinite(gpu.pricePerHour) || gpu.pricePerHour <= 0) {
     return res.status(400).json({ error: 'GPU does not have a valid price configured' });
   }
   const durationRaw = parseInt(req.query.durationMinutes, 10);
@@ -924,7 +941,7 @@ router.get('/:id/estimate', asyncHandler(async (req, res) => {
   const conflicting = OrderRepository.getAll().find(o => {
     if (o.gpuId !== gpuId || !BLOCKING.has(o.status)) return false;
     const s = new Date(o.scheduledStartAt || o.createdAt).getTime();
-    const e = s + (o.durationMinutes || 0) * 60 * 1000;
+    const e = orderSlotEndMs(s, o.durationMinutes);
     return scheduledStart < e && scheduledEnd > s;
   });
 
@@ -1083,7 +1100,8 @@ router.get('/:id/schedule', asyncHandler(async (req, res) => {
     .filter(o => o.gpuId === gpuId && BLOCKING.has(o.status))
     .map(o => {
       const slotStart = new Date(o.scheduledStartAt || o.createdAt);
-      const slotEnd = new Date(slotStart.getTime() + (o.durationMinutes || 0) * 60 * 1000);
+      const endMs = orderSlotEndMs(slotStart.getTime(), o.durationMinutes);
+      const slotEnd = new Date(Number.isFinite(endMs) ? endMs : 8640000000000000);
       // orderId・status は非公開: orderId は注文 ID 列挙防止、status は
       // active/matched/pending を返すと稼働状況の競合情報調査に使われる
       // （認証不要エンドポイントのため競合他社によるプロバイダ稼働モニタリングが成立する）。

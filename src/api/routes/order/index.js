@@ -214,7 +214,7 @@ const { logger } = require('../../../utils/logger');
 const { appendAuditLog } = require('../../../utils/audit-log');
 const { authenticateJWT, checkRole, allowOwnerOrAdmin } = require('../../middleware/security');
 const { withLock } = require('../../../utils/async-lock');
-const { incrementDisputeCount } = require('../../utils/user-dispute-count');
+const { incrementDisputeCount, readDisputeCount } = require('../../utils/user-dispute-count');
 
 // コアサービスは共有のガード付きシングルトンから取得（未導入時は null）
 const { p2pNetwork, vgpuManager, requireService } = require('../../../core/services');
@@ -231,6 +231,7 @@ const { sendNotification, NotifyType } = require('../../../utils/notifier');
 const { isValidOrderTransition } = require('../../../utils/state-checker');
 // 未決済 pending 注文の自動失効（一覧取得・注文作成時の遅延スイープ）
 const { expireStaleOrders, expireStaleMatchedOrders, expireStaleDisputedOrders, expireStaleActiveOrders } = require('../../../utils/order-expiry');
+const { orderSlotEndMs } = require('../../../utils/order-occupancy');
 // GPU を占有中とみなす注文ステータス（二重予約チェックに使用）
 const BLOCKING_ORDER_STATUSES = new Set(['pending', 'matched', 'active']);
 
@@ -795,7 +796,7 @@ router.post('/',
     }
     // 料金計算: GPUのpricePerHour必須
     let pricePerHour = gpu.pricePerHour;
-    if (!pricePerHour || typeof pricePerHour !== 'number' || pricePerHour <= 0) {
+    if (!pricePerHour || typeof pricePerHour !== 'number' || !Number.isFinite(pricePerHour) || pricePerHour <= 0) {
       throw new APIError(ErrorTypes.VALIDATION, 'GPU pricePerHour must be a positive number', 400);
     }
 
@@ -866,7 +867,7 @@ router.post('/',
       if (o.gpuId !== orderData.gpuId) return false;
       if (!BLOCKING_ORDER_STATUSES.has(o.status)) return false;
       const existingStart = new Date(o.scheduledStartAt || o.createdAt).getTime();
-      const existingEnd = existingStart + (o.durationMinutes || 0) * 60 * 1000;
+      const existingEnd = orderSlotEndMs(existingStart, o.durationMinutes);
       return newStart < existingEnd && newEnd > existingStart;
     });
     if (blocking) {
@@ -1127,8 +1128,8 @@ router.post('/:id/dispute',
         const MAX_DENIED_RATE = resolveRateEnv('MAX_DENIED_DISPUTE_RATE', 0.67);
         const UserRepository = require('../../../db/json/UserRepository');
         const me = UserRepository.getById(req.user.id);
-        const denied = (me && me.deniedDisputeCount) || 0;
-        const vindicated = (me && me.vindicatedDisputeCount) || 0;
+        const denied = readDisputeCount(me, 'deniedDisputeCount');
+        const vindicated = readDisputeCount(me, 'vindicatedDisputeCount');
         const resolved = denied + vindicated;
         if (resolved >= MIN_RESOLVED && denied / resolved >= MAX_DENIED_RATE) {
           throw new APIError(ErrorTypes.FORBIDDEN,

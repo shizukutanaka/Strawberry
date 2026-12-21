@@ -59,12 +59,22 @@ function evaluateRenterEligibility(gpu, renterId, rating) {
       message: 'This GPU requires renters to have a rating history. Complete at least one rental on another GPU first.',
     };
   }
-  if (gpu.minRenterRating && rating.hasHistory && rating.average < gpu.minRenterRating) {
-    return {
-      eligible: false,
-      reason: 'below_rating_floor',
-      message: `This GPU requires a renter rating of at least ${gpu.minRenterRating}. Your current rating is ${rating.average}.`,
-    };
+  if (gpu.minRenterRating) {
+    const floor = gpu.minRenterRating;
+    if (typeof floor !== 'number' || !Number.isFinite(floor) || floor < 1 || floor > 5) {
+      return {
+        eligible: false,
+        reason: 'invalid_rating_floor',
+        message: 'This GPU has an invalid renter rating requirement and cannot be booked safely.',
+      };
+    }
+    if (rating.hasHistory && rating.average < floor) {
+      return {
+        eligible: false,
+        reason: 'below_rating_floor',
+        message: `This GPU requires a renter rating of at least ${floor}. Your current rating is ${rating.average}.`,
+      };
+    }
   }
   if (gpu.available === false) {
     return {

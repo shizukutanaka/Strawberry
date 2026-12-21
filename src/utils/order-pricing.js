@@ -5,15 +5,21 @@ const { getBTCtoJPYRate } = require('./exchange-rate');
 const GpuRepository = require('../db/json/GpuRepository');
 
 // 実効時間単価（sats/h）。注文側に無ければ対象GPUの単価へフォールバックする。
+function positiveFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
 function resolvePricePerHour(order) {
-  let pricePerHour = order.pricePerHour || order.maxPricePerHour || 0;
-  if (!pricePerHour && order.gpuId) {
+  for (const candidate of [order.pricePerHour, order.maxPricePerHour]) {
+    if (positiveFiniteNumber(candidate)) return candidate;
+  }
+  if (order.gpuId) {
     try {
       const gpu = GpuRepository.getById(order.gpuId);
-      if (gpu && gpu.pricePerHour) pricePerHour = gpu.pricePerHour;
+      if (gpu && positiveFiniteNumber(gpu.pricePerHour)) return gpu.pricePerHour;
     } catch (e) { /* GPU未登録時は 0 のまま */ }
   }
-  return pricePerHour;
+  return 0;
 }
 
 // 為替レート情報 {rate, timestamp} を取得（冗長化為替API・キャッシュ活用）
@@ -25,7 +31,7 @@ async function fetchRateInfo() {
 // 一覧表示では rateInfo を一度だけ取得して全件に使い回すこと（API呼び出し削減）。
 function computeOrderPricing(order, rateInfo = null) {
   const pricePerHour = resolvePricePerHour(order);
-  const durationMinutes = order.durationMinutes || 0;
+  const durationMinutes = positiveFiniteNumber(order.durationMinutes) ? order.durationMinutes : 0;
   const pricePer5Min = pricePerHour / 12;
 
   // 価格ロック: 注文作成時に確定した totalPrice が保存されている場合はそれを権威値とする。
@@ -33,7 +39,7 @@ function computeOrderPricing(order, rateInfo = null) {
   // 合意額より増減する（プロバイダ不正値上げ or 値下げによる損失）。
   // レガシー注文（totalPrice 未保存）のみ以下の再計算にフォールバックする。
   let totalPrice;
-  if (order.totalPrice > 0) {
+  if (positiveFiniteNumber(order.totalPrice)) {
     totalPrice = order.totalPrice;
   } else {
     // Round totalPrice to whole satoshis to prevent floating-point drift when the

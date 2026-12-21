@@ -113,10 +113,10 @@ function _flushPending(nowMs = Date.now()) {
       updates.push({
         id: rec.id,
         updates: {
-          beats: (Number(rec.beats) || 0) + d.beats,
-          gapEvents: (Number(rec.gapEvents) || 0) + d.gapEvents,
-          sessions: (Number(rec.sessions) || 0) + d.sessions,
-          breaches: (Number(rec.breaches) || 0) + d.breaches,
+          beats: _persistedCounter(rec.beats) + d.beats,
+          gapEvents: _persistedCounter(rec.gapEvents) + d.gapEvents,
+          sessions: _persistedCounter(rec.sessions) + d.sessions,
+          breaches: _persistedCounter(rec.breaches) + d.breaches,
           ...(d.lastBeatAt ? { lastBeatAt: d.lastBeatAt } : {}),
           ...(d.lastBreachAt ? { lastBreachAt: d.lastBreachAt } : {}),
           updatedAt: nowIso,
@@ -180,6 +180,11 @@ const countedOrders = new Set();
 function _clamp01(n) {
   if (!Number.isFinite(n)) return 0;
   return n < 0 ? 0 : n > 1 ? 1 : n;
+}
+
+function _persistedCounter(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 function forgetOrderHeartbeat(orderId) {
@@ -280,10 +285,10 @@ function getReliability(providerId) {
   // レコード削除直後の窓では pending だけ残りうる — その分だけでも返す。
   if (!rec && !d) return empty;
 
-  let beats = rec ? (Number(rec.beats) || 0) : 0;
-  let gapEvents = rec ? (Number(rec.gapEvents) || 0) : 0;
-  let sessions = rec ? (Number(rec.sessions) || 0) : 0;
-  let breaches = rec ? (Number(rec.breaches) || 0) : 0;
+  let beats = rec ? _persistedCounter(rec.beats) : 0;
+  let gapEvents = rec ? _persistedCounter(rec.gapEvents) : 0;
+  let sessions = rec ? _persistedCounter(rec.sessions) : 0;
+  let breaches = rec ? _persistedCounter(rec.breaches) : 0;
   // フラッシュ待ちの差分を上乗せして、読み取りでは常に最新値が見えるようにする。
   if (d) {
     beats += d.beats;

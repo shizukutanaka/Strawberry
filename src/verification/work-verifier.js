@@ -108,7 +108,7 @@ function detectZeroLoad(utilSamples, { minUtilPct = 5, minActiveRatio = 0.2 } = 
   if (!Array.isArray(utilSamples) || utilSamples.length === 0) {
     throw new Error('utilSamples must be a non-empty array');
   }
-  const active = utilSamples.filter((u) => typeof u === 'number' && u >= minUtilPct).length;
+  const active = utilSamples.filter((u) => typeof u === 'number' && Number.isFinite(u) && u >= minUtilPct).length;
   const activeRatio = active / utilSamples.length;
   return {
     suspectedZeroLoad: activeRatio < minActiveRatio,

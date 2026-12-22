@@ -13,6 +13,20 @@
 const featurePricer = require('../pricing/feature-pricer');
 const { runAuction } = require('./auction-engine');
 
+function validateQuoteNumber(value, field, max = Number.MAX_SAFE_INTEGER) {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
+    throw new Error(`"${field}" must be a finite number between 0 and ${max}`);
+  }
+}
+
+function validateQuoteInput(gpu, market) {
+  for (const field of ['vramGB', 'memBandwidthGBs', 'benchmarkScore', 'generationScore']) {
+    validateQuoteNumber(gpu[field], `gpu.${field}`);
+  }
+  validateQuoteNumber(market.utilization, 'market.utilization', 1);
+}
+
 function createMarketplaceService({
   verificationService,
   reputationService,
@@ -25,6 +39,7 @@ function createMarketplaceService({
 
   /** GPU 特徴量＋需給から時給を見積もる。 */
   function quoteGpu(gpu, market = {}) {
+    validateQuoteInput(gpu, market);
     return pricer.computePrice(gpu, market, pricingOpts);
   }
 

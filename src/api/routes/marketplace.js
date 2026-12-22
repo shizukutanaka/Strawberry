@@ -85,6 +85,21 @@ router.post('/auction', (req, res) => {
   }
 });
 
+function hasNonFiniteNumber(value) {
+  const stack = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) return true;
+    } else if (Array.isArray(current)) {
+      stack.push(...current);
+    } else if (current && typeof current === 'object') {
+      stack.push(...Object.values(current));
+    }
+  }
+  return false;
+}
+
 // --- ジョブ検証（Proof-of-Compute、admin 限定）---
 
 // ジョブ結果を検証し verdict をレピュテーションへ反映する。
@@ -94,6 +109,15 @@ router.post('/auction', (req, res) => {
 router.post('/verify', adminOnly, asyncHandler(async (req, res) => {
   const { jobId, providerId, primaryOutput, utilSamples, replicas, auditRate } = req.body || {};
   if (!jobId) return res.status(400).json({ error: 'jobId is required' });
+  if (auditRate !== undefined && (typeof auditRate !== 'number' || !Number.isFinite(auditRate) || auditRate < 0 || auditRate > 1)) {
+    return res.status(400).json({ error: '"auditRate" must be a finite number within [0,1]' });
+  }
+  if (Array.isArray(utilSamples) && utilSamples.some((u) => typeof u !== 'number' || !Number.isFinite(u) || u < 0 || u > 100)) {
+    return res.status(400).json({ error: '"utilSamples" entries must be finite numbers between 0 and 100' });
+  }
+  if (hasNonFiniteNumber(primaryOutput) || (Array.isArray(replicas) && replicas.some(hasNonFiniteNumber))) {
+    return res.status(400).json({ error: 'verification output numbers must be finite' });
+  }
   try {
     const result = await withLock(`verify:${jobId}`, () => marketplace.verifyJob({
       jobId,

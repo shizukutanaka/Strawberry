@@ -4,7 +4,7 @@
 // ジョブ成否・検証監査・スラッシング・ステーク・SLA のイベントを記録し、スコアを返す。
 // 係争裁定の slash や work-verifier の監査結果から呼ばれる想定。
 // repository は DI 可能（既定 JSON、テストはインメモリ fake）。
-const { computeReputation, rankProviders } = require('./reputation-scorer');
+const { computeReputation, rankProviders, NONFINITE_COUNT_CEILING } = require('./reputation-scorer');
 
 function defaultStats() {
   return {
@@ -19,27 +19,30 @@ function defaultStats() {
   };
 }
 
-function finiteNumber(value, fallback) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+function finiteNumber(value, fallback, nonFiniteFallback = fallback) {
+  if (typeof value !== 'number') return fallback;
+  return Number.isFinite(value) ? value : nonFiniteFallback;
 }
 
-function counterValue(value) {
-  const n = finiteNumber(value, 0);
+function counterValue(value, nonFiniteFallback = 0) {
+  const n = finiteNumber(value, 0, nonFiniteFallback);
   return n > 0 ? n : 0;
 }
 
 const COUNTER_KEYS = [
-  'completedJobs', 'failedJobs', 'auditPasses', 'auditFails',
-  'stake', 'slashCount', 'attestationPasses', 'attestationFails',
+  ['completedJobs', 0], ['failedJobs', NONFINITE_COUNT_CEILING],
+  ['auditPasses', 0], ['auditFails', NONFINITE_COUNT_CEILING],
+  ['stake', 0], ['slashCount', NONFINITE_COUNT_CEILING],
+  ['attestationPasses', 0], ['attestationFails', NONFINITE_COUNT_CEILING],
 ];
 
 function normalizeStats(stats) {
   const out = { ...stats };
-  for (const key of COUNTER_KEYS) {
-    if (out[key] !== undefined) out[key] = counterValue(out[key]);
+  for (const [key, nonFiniteFallback] of COUNTER_KEYS) {
+    if (out[key] !== undefined) out[key] = counterValue(out[key], nonFiniteFallback);
   }
-  out.slaUptimePct = finiteNumber(out.slaUptimePct, 100);
-  out.interruptionRate = finiteNumber(out.interruptionRate, 0);
+  out.slaUptimePct = finiteNumber(out.slaUptimePct, 100, 0);
+  out.interruptionRate = finiteNumber(out.interruptionRate, 0, 1);
   return out;
 }
 

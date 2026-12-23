@@ -192,16 +192,57 @@ describe('GPU 集計・レビュー・占有判定の非有限値', () => {
 });
 
 describe('reputations.json の非有限カウンタ', () => {
-  it('slashCount=-1e999 が後続の slash を無効化せず、有限カウンタへ回復する', () => {
+  it('slashCount=-1e999 を無スラッシュへ回復せず、後続の slash 後も保守側カウンタを維持する', () => {
     writeJsonRaw('reputations.json', '[{"id":"r1","providerId":"p-rep-inf","stats":{"completedJobs":20,"failedJobs":0,"auditPasses":0,"auditFails":0,"slaUptimePct":100,"interruptionRate":0,"stake":0,"slashCount":-1e999}}]');
     const { createReputationService } = require('../../src/reputation/reputation-service');
+    const { NONFINITE_COUNT_CEILING } = require('../../src/reputation/reputation-scorer');
     const svc = createReputationService();
-    const before = svc.getScore('p-rep-inf').score;
+    const before = svc.getScore('p-rep-inf');
+    expect(before.components.slashPenalty).toBe(1);
+    expect(before.score).toBe(0);
     svc.slash('p-rep-inf');
     const stats = svc.getStats('p-rep-inf');
-    expect(stats.slashCount).toBe(1);
+    expect(stats.slashCount).toBeGreaterThan(NONFINITE_COUNT_CEILING);
+    expect(Number.isFinite(stats.slashCount)).toBe(true);
     expect(Number.isFinite(stats.completedJobs)).toBe(true);
-    expect(svc.getScore('p-rep-inf').score).toBeLessThan(before);
+    expect(svc.getScore('p-rep-inf').score).toBe(0);
+  });
+
+  it('slaUptimePct/interruptionRate の 1e999 を未指定の満点既定へ倒さず reliability 0 にする', () => {
+    writeJsonRaw('reputations.json', '[{"id":"r1","providerId":"p-sla-inf","stats":{"slaUptimePct":1e999}},{"id":"r2","providerId":"p-int-inf","stats":{"interruptionRate":1e999}}]');
+    const { createReputationService } = require('../../src/reputation/reputation-service');
+    const svc = createReputationService();
+
+    expect(svc.getScore('p-sla-inf').components.reliability).toBe(0);
+    expect(svc.getScore('p-int-inf').components.reliability).toBe(0);
+    expect(svc.getScore('p-absent').components.reliability).toBe(1);
+    expect(svc.getScore('p-sla-inf').score).toBeLessThan(svc.getScore('p-absent').score);
+    expect(svc.getScore('p-int-inf').score).toBeLessThan(svc.getScore('p-absent').score);
+  });
+
+  it('failedJobs/auditFails の 1e999 を実績ゼロ件へ倒さず低い成功・検証率にする', () => {
+    writeJsonRaw('reputations.json', '[{"id":"r1","providerId":"p-fail-inf","stats":{"completedJobs":20,"failedJobs":1e999,"auditPasses":10,"auditFails":0}},{"id":"r2","providerId":"p-audit-inf","stats":{"completedJobs":20,"failedJobs":0,"auditPasses":10,"auditFails":1e999}}]');
+    const { createReputationService } = require('../../src/reputation/reputation-service');
+    const svc = createReputationService();
+    const failed = svc.getScore('p-fail-inf');
+    const auditFailed = svc.getScore('p-audit-inf');
+    const clean = svc.getScore('p-absent-clean');
+
+    expect(failed.components.jobSuccess).toBeLessThan(1e-12);
+    expect(auditFailed.components.verification).toBeLessThan(1e-12);
+    expect(clean.components.jobSuccess).toBe(0.8);
+    expect(clean.components.verification).toBe(0.8);
+  });
+
+  it('mutation で非有限の SLA 値を既定満点ではなく保守側の有限値として保存する', () => {
+    writeJsonRaw('reputations.json', '[{"id":"r1","providerId":"p-sla-mutate","stats":{"completedJobs":20,"slaUptimePct":1e999,"interruptionRate":-1e999}}]');
+    const { createReputationService } = require('../../src/reputation/reputation-service');
+    const svc = createReputationService();
+    svc.recordJobResult('p-sla-mutate', true);
+    const stats = svc.getStats('p-sla-mutate');
+    expect(stats.slaUptimePct).toBe(0);
+    expect(stats.interruptionRate).toBe(1);
+    expect(Number.isFinite(stats.completedJobs)).toBe(true);
   });
 });
 

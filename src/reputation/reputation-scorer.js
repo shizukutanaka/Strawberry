@@ -4,8 +4,14 @@
 // [0,1] の信頼度スコアを算出する純関数。マッチング(カテゴリ4)の重み付けや
 // 検索ランキング、エスクロー解放判断から利用することを想定。インフラ非依存・テスト可能。
 
+const NONFINITE_COUNT_CEILING = Number.MAX_SAFE_INTEGER;
+
 function num(v, def = 0) {
   return typeof v === 'number' && Number.isFinite(v) ? v : def;
+}
+function numStat(stats, key, def, nonFiniteValue) {
+  const value = stats[key];
+  return typeof value === 'number' && !Number.isFinite(value) ? nonFiniteValue : num(value, def);
 }
 function clamp01(x) {
   return Math.max(0, Math.min(1, x));
@@ -56,14 +62,14 @@ function computeReputation(stats = {}, opts = {}) {
     reliability: num(rawWeights.reliability) / wSum,
   };
 
-  const completed = Math.max(0, num(stats.completedJobs));
-  const failed = Math.max(0, num(stats.failedJobs));
-  const auditPasses = Math.max(0, num(stats.auditPasses));
-  const auditFails = Math.max(0, num(stats.auditFails));
-  const slaUptimePct = num(stats.slaUptimePct, 100);
-  const interruptionRate = clamp01(num(stats.interruptionRate, 0));
-  const stake = Math.max(0, num(stats.stake, 0));
-  const slashCount = Math.max(0, num(stats.slashCount, 0));
+  const completed = Math.max(0, numStat(stats, 'completedJobs', 0, 0));
+  const failed = Math.max(0, numStat(stats, 'failedJobs', 0, NONFINITE_COUNT_CEILING));
+  const auditPasses = Math.max(0, numStat(stats, 'auditPasses', 0, 0));
+  const auditFails = Math.max(0, numStat(stats, 'auditFails', 0, NONFINITE_COUNT_CEILING));
+  const slaUptimePct = numStat(stats, 'slaUptimePct', 100, 0);
+  const interruptionRate = clamp01(numStat(stats, 'interruptionRate', 0, 1));
+  const stake = Math.max(0, numStat(stats, 'stake', 0, 0));
+  const slashCount = Math.max(0, numStat(stats, 'slashCount', 0, NONFINITE_COUNT_CEILING));
 
   const jobSuccess = bayesianRate(completed, completed + failed, { priorMean, priorWeight });
   const verification = bayesianRate(auditPasses, auditPasses + auditFails, { priorMean, priorWeight });
@@ -106,4 +112,4 @@ function rankProviders(providers, opts = {}) {
     .sort((a, b) => b.score - a.score);
 }
 
-module.exports = { computeReputation, rankProviders, bayesianRate };
+module.exports = { computeReputation, rankProviders, bayesianRate, NONFINITE_COUNT_CEILING };

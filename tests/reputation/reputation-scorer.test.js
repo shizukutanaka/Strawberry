@@ -56,6 +56,44 @@ describe('reputation-scorer: computeReputation', () => {
     expect(r.score).toBeGreaterThanOrEqual(0);
     expect(r.score).toBeLessThanOrEqual(1);
   });
+
+  it.each([Infinity, -Infinity, NaN])('treats non-finite SLA inputs as fully unreliable while keeping absent defaults', (bad) => {
+    expect(computeReputation({}).components.reliability).toBe(1);
+    expect(computeReputation({ slaUptimePct: 50 }).components.reliability).toBe(0.5);
+    expect(computeReputation({ slaUptimePct: bad }).components.reliability).toBe(0);
+    expect(computeReputation({ interruptionRate: bad }).components.reliability).toBe(0);
+  });
+
+  it.each([Infinity, -Infinity, NaN])('treats non-finite failure and slash counts as adverse evidence', (bad) => {
+    const base = { completedJobs: 20, auditPasses: 10, stake: 1_000_000 };
+    const clean = computeReputation(base);
+    const failed = computeReputation({ ...base, failedJobs: bad });
+    const auditFailed = computeReputation({ ...base, auditFails: bad });
+    const slashed = computeReputation({ ...base, slashCount: bad });
+
+    expect(clean.components.jobSuccess).toBeGreaterThan(0.9);
+    expect(failed.components.jobSuccess).toBeLessThan(1e-12);
+    expect(clean.components.verification).toBeGreaterThan(0.8);
+    expect(auditFailed.components.verification).toBeLessThan(1e-12);
+    expect(slashed.components.slashPenalty).toBe(1);
+    expect(slashed.score).toBe(0);
+  });
+
+  it.each([Infinity, -Infinity, NaN])('does not treat non-finite positive evidence as proof of quality', (bad) => {
+    const base = { failedJobs: 5, auditFails: 2 };
+    const missing = computeReputation(base);
+    const corrupted = computeReputation({
+      ...base,
+      completedJobs: bad,
+      auditPasses: bad,
+      stake: bad,
+    });
+
+    expect(corrupted.components.jobSuccess).toBeCloseTo(missing.components.jobSuccess, 12);
+    expect(corrupted.components.verification).toBeCloseTo(missing.components.verification, 12);
+    expect(corrupted.components.stakeFactor).toBeCloseTo(missing.components.stakeFactor, 12);
+    expect(Number.isFinite(corrupted.score)).toBe(true);
+  });
 });
 
 describe('reputation-scorer: rankProviders', () => {
